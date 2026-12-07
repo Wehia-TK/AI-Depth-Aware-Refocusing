@@ -31,12 +31,14 @@
     fStop: 2.8,
     aperture: 1.0,
     maxBlurRadius: 24,
-    focalRange: 0.05,
+    focalRange: 0.07,
     highlightBoost: 0.4,
     bokehShape: "disk",
     method: "occlusion_layered",
     numLayers: 12,
     useGuidedRefinement: true,
+    subjectLock: true,
+    lockedSubject: null,
 
     // View & interaction state
     viewMode: "single", // single | split | compare | maps
@@ -105,6 +107,7 @@
     valLayers: document.getElementById("valLayers"),
     selectMethod: document.getElementById("selectMethod"),
     toggleGuided: document.getElementById("toggleGuided"),
+    toggleSubjectLock: document.getElementById("toggleSubjectLock"),
 
     telDevice: document.getElementById("telDevice"),
     telModel: document.getElementById("telModel"),
@@ -143,8 +146,9 @@
     }
     const dStr = state.focusDepth.toFixed(2);
     if (state.focusPoint) {
+      const lockSuffix = state.lockedSubject ? ` · Locked: ${state.lockedSubject}` : "";
       el.focusReadoutText.textContent =
-        `Focus: (${state.focusPoint.x}, ${state.focusPoint.y}) · Disparity d = ${dStr}`;
+        `Focus: (${state.focusPoint.x}, ${state.focusPoint.y}) · d = ${dStr}${lockSuffix}`;
     } else {
       el.focusReadoutText.textContent = `Focus Plane · Disparity d = ${dStr}`;
     }
@@ -162,6 +166,7 @@
     el.valLayers.textContent = String(state.numLayers);
     el.selectMethod.value = state.method;
     el.toggleGuided.checked = state.useGuidedRefinement;
+    if (el.toggleSubjectLock) el.toggleSubjectLock.checked = state.subjectLock;
     updateFocusReadout();
   }
 
@@ -521,6 +526,7 @@
     state.width = payload.width;
     state.height = payload.height;
     state.focusPoint = null;
+    state.lockedSubject = null;
     state.images.uniform = null;
     state.compareCache = null;
 
@@ -607,8 +613,9 @@
       num_layers: state.numLayers,
       highlight_boost: state.highlightBoost,
       use_guided_refinement: state.useGuidedRefinement,
+      subject_lock: state.subjectLock,
     };
-    if (useClickCoords && state.focusPoint) {
+    if ((useClickCoords || state.subjectLock) && state.focusPoint) {
       body.focus_x = state.focusPoint.x;
       body.focus_y = state.focusPoint.y;
     }
@@ -635,6 +642,7 @@
       const data = await res.json();
 
       state.focusDepth = Number(data.resolved_focus_depth);
+      state.lockedSubject = data.subject_locked ? data.locked_subject : null;
       state.refocusedDataUrl = data.image_b64;
 
       const [refocusedImg, cocImg] = await Promise.all([
@@ -899,6 +907,7 @@
     el.sliderFocusDepth.addEventListener("input", () => {
       state.focusDepth = Number(el.sliderFocusDepth.value);
       state.focusPoint = null;
+      state.lockedSubject = null;
       el.valFocusDepth.textContent = state.focusDepth.toFixed(2);
       updateFocusReadout();
       renderCanvas();
@@ -945,6 +954,7 @@
         if (typeof val === "number") {
           state.focusDepth = val;
           state.focusPoint = null;
+          state.lockedSubject = null;
           syncSlidersFromState();
           renderCanvas();
           triggerActiveViewRender(false);
@@ -974,6 +984,16 @@
       state.useGuidedRefinement = el.toggleGuided.checked;
       triggerActiveViewRender(false);
     });
+
+    // AI Subject Lock toggle
+    if (el.toggleSubjectLock) {
+      el.toggleSubjectLock.addEventListener("change", () => {
+        state.subjectLock = el.toggleSubjectLock.checked;
+        if (!state.subjectLock) state.lockedSubject = null;
+        updateFocusReadout();
+        triggerActiveViewRender(Boolean(state.focusPoint));
+      });
+    }
 
     // File Upload & Drag-and-Drop
     el.fileInput.addEventListener("change", () => {

@@ -19,11 +19,22 @@ from refocus.interfaces import (
     DepthRefiner,
 )
 from refocus.io_utils import validate_depth_map, validate_rgb_image
-from refocus.optics import GuidedDepthRefiner, ThinLensCoCEngine, sample_focus_depth
+from refocus.optics import (
+    GuidedDepthRefiner,
+    MaskRCNNSubjectSegmenter,
+    SubjectSegmentationResult,
+    SubjectSegmenter,
+    ThinLensCoCEngine,
+    apply_subject_focus_lock,
+    refine_subject_matte,
+    sample_focus_depth,
+    select_subject_at_point,
+)
 from refocus.renderers.registry import get_renderer, list_renderers
 from refocus.types import (
     DepthResult,
     FloatImage,
+    FloatMap,
     FocusParams,
     RefocusResult,
     RendererMethod,
@@ -43,6 +54,7 @@ class RefocusPipeline:
         depth_estimator: DepthEstimator | None = None,
         depth_refiner: DepthRefiner | None = None,
         coc_engine: CoCEngine | None = None,
+        subject_segmenter: SubjectSegmenter | None = None,
         model_key: str = "v2-small",
         device: str = DEFAULT_DEVICE,
     ) -> None:
@@ -59,6 +71,24 @@ class RefocusPipeline:
         self.coc_engine: CoCEngine = (
             coc_engine if coc_engine is not None else ThinLensCoCEngine()
         )
+        self._subject_segmenter: SubjectSegmenter | None = subject_segmenter
+
+    @property
+    def subject_segmenter(self) -> SubjectSegmenter:
+        """Lazily initialize the CPU instance segmenter only when Subject Lock is used."""
+        if self._subject_segmenter is None:
+            self._subject_segmenter = MaskRCNNSubjectSegmenter(device=self.device)
+        return self._subject_segmenter
+
+    def segment_subjects(
+        self,
+        image_rgb: FloatImage,
+        *,
+        cache_key: str | None = None,
+    ) -> SubjectSegmentationResult:
+        """Detect per-object instance masks for Subject-Aware Focus Lock."""
+        img = validate_rgb_image(image_rgb)
+        return self.subject_segmenter.segment(img, cache_key=cache_key)
 
     def available_methods(self) -> list[str]:
         """Return the canonical ordered list of available refocusing methods."""
@@ -71,7 +101,7 @@ class RefocusPipeline:
         cache_key: str | None = None,
         refine: bool = True,
         guided_radius: int = 8,
-        guided_eps: float = 1e-3,
+        guided_eps: float = 2e-4,
     ) -> DepthResult:
         """Estimate normalized disparity `[0, 1]` and optionally apply RGB-guided refinement."""
         img = validate_rgb_image(image_rgb)
@@ -94,6 +124,7 @@ class RefocusPipeline:
         params: FocusParams,
         *,
         depth_result: DepthResult | None = None,
+        segmentation_result: SubjectSegmentationResult | None = None,
         cache_key: str | None = None,
     ) -> RefocusResult:
         """Refocus an RGB image according to ``params``.
@@ -102,6 +133,9 @@ class RefocusPipeline:
         - Strictly selects raw vs. refined depth based on ``params.use_guided_refinement``
           so guided-filter ablations work reliably even when sharing a ``DepthResult``.
         - Resolves ``params.focus_point`` via :func:`sample_focus_depth` when specified.
+        - When ``params.subject_lock`` is enabled and ``params.focus_point`` hits a detected
+          object/person, applies RGB-guided silhouette matting and subject depth unification
+          so the entire clicked subject stays razor-sharp from head to toe.
         """
         img = validate_rgb_image(image_rgb)
         h, w = img.shape[:2]
@@ -136,9 +170,41 @@ class RefocusPipeline:
         else:
             effective_params = params
 
-        coc_map = self.coc_engine.compute_coc(active_depth, effective_params)
+        locked_subject_label: str | None = None
+        depth_for_render = active_depth
+        coc_map: FloatMap | None = None
+
+        if effective_params.subject_lock and effective_params.focus_point is not None:
+            seg = (
+                segmentation_result
+                if segmentation_result is not None
+                else self.segment_subjects(img, cache_key=cache_key)
+            )
+            px, py = effective_params.focus_point
+            picked = select_subject_at_point(seg, px, py, depth_map=active_depth)
+            if picked is not None:
+                raw_mask, label = picked
+                alpha_subj = refine_subject_matte(
+                    img,
+                    raw_mask,
+                    depth_map=active_depth,
+                    radius=effective_params.guided_radius,
+                    eps=min(effective_params.guided_eps, 1e-4),
+                )
+                depth_for_render, coc_map, d_subject = apply_subject_focus_lock(
+                    active_depth,
+                    alpha_subj,
+                    effective_params,
+                    self.coc_engine,
+                )
+                effective_params = replace(effective_params, focus_depth=d_subject)
+                locked_subject_label = label
+
+        if coc_map is None:
+            coc_map = self.coc_engine.compute_coc(depth_for_render, effective_params)
+
         renderer = get_renderer(effective_params.method)
-        result = renderer.render(img, active_depth, coc_map, effective_params)
+        result = renderer.render(img, depth_for_render, coc_map, effective_params)
 
         metadata = dict(result.metadata)
         metadata.setdefault("depth_model", depth_result.model_name)
@@ -146,6 +212,8 @@ class RefocusPipeline:
         metadata.setdefault("depth_from_cache", bool(depth_result.from_cache))
         metadata.setdefault("use_guided_refinement", bool(effective_params.use_guided_refinement))
         metadata.setdefault("resolved_focus_depth", float(effective_params.focus_depth))
+        metadata["subject_locked"] = locked_subject_label is not None
+        metadata["locked_subject_label"] = locked_subject_label
         return replace(result, metadata=metadata)
 
     def compare_methods(
@@ -155,6 +223,7 @@ class RefocusPipeline:
         methods: Sequence[RendererMethod],
         *,
         depth_result: DepthResult | None = None,
+        segmentation_result: SubjectSegmentationResult | None = None,
     ) -> dict[str, RefocusResult]:
         """Estimate depth once and render the same scene across all requested methods."""
         img = validate_rgb_image(image_rgb)
@@ -182,6 +251,10 @@ class RefocusPipeline:
         else:
             shared_depth = depth_result
 
+        shared_seg = segmentation_result
+        if shared_seg is None and params.subject_lock and params.focus_point is not None:
+            shared_seg = self.segment_subjects(img)
+
         results: dict[str, RefocusResult] = {}
         for method in method_list:
             method_params = replace(params, method=method)
@@ -189,6 +262,7 @@ class RefocusPipeline:
                 img,
                 method_params,
                 depth_result=shared_depth,
+                segmentation_result=shared_seg,
             )
         return results
 
