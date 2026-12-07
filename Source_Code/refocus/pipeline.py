@@ -100,8 +100,8 @@ class RefocusPipeline:
         *,
         cache_key: str | None = None,
         refine: bool = True,
-        guided_radius: int = 8,
-        guided_eps: float = 2e-4,
+        guided_radius: int = 5,
+        guided_eps: float = 2e-3,
     ) -> DepthResult:
         """Estimate normalized disparity `[0, 1]` and optionally apply RGB-guided refinement."""
         img = validate_rgb_image(image_rgb)
