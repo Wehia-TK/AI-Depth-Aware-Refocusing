@@ -362,16 +362,35 @@ def refine_subject_matte(
     matted = GuidedDepthRefiner(subsample=1).refine(img, soft_seed, radius=radius, eps=eps)
     alpha = np.clip((matted - np.float32(0.26)) / np.float32(0.48), 0.0, 1.0).astype(np.float32)
 
-    # Background hole guard: punch out low-confidence enclosed gaps (e.g., between arms or forks)
-    # whose depth lies far behind the subject, while keeping high-confidence mask pixels intact.
+    # Depth-gated enclosed-gap hole punch:
+    # Even high-confidence Mask R-CNN / SAM polygons often fill background visible through
+    # handlebars, fork tubes, wheel spokes, arms, or legs. Use the subject's robust upper-core
+    # depth distribution to smoothly punch out pixels whose depth lies far behind (or far in
+    # front of) the subject, keeping the full subject span sharp while blurring background gaps.
     if depth_map is not None:
         d = validate_depth_map(depth_map, expected_hw=img.shape[:2])
-        core = mask >= 0.70
+        core = alpha >= 0.70
         if np.any(core):
-            d_low = float(np.percentile(d[core], 10))
-            far_gap = (mask < 0.55) & (d < d_low - 0.22)
-            if np.any(far_gap):
-                alpha = np.where(far_gap, np.float32(0.0), alpha).astype(np.float32)
+            d_core = d[core]
+            d_med = float(np.median(d_core))
+            upper_spread = max(0.0, float(np.percentile(d_core, 90)) - d_med)
+            margin = max(0.22, 2.5 * upper_spread)
+            d_floor = d_med - margin
+            d_ceil = d_med + margin
+            transition = 0.08
+            keep_back = np.clip(
+                (d - np.float32(d_floor - transition)) / np.float32(transition), 0.0, 1.0
+            )
+            keep_front = np.clip(
+                (np.float32(d_ceil + transition) - d) / np.float32(transition), 0.0, 1.0
+            )
+            depth_keep = (keep_back * keep_front).astype(np.float32)
+            # Snap punched hole boundaries crisply onto thin RGB edges (handlebars, spokes, forks)
+            depth_keep = GuidedDepthRefiner(subsample=1).refine(
+                img, depth_keep, radius=max(3, radius // 2), eps=eps
+            )
+            depth_keep = np.clip((depth_keep - np.float32(0.20)) / np.float32(0.60), 0.0, 1.0)
+            alpha = (alpha * depth_keep).astype(np.float32)
 
     return np.ascontiguousarray(np.clip(alpha, 0.0, 1.0), dtype=np.float32)
 
