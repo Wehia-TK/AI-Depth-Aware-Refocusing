@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ApertureLab — Neural Post-Capture Refocusing Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Top Application Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="12" r="3.2"></circle>
+            <line x1="12" y1="3" x2="12" y2="6.2"></line>
+            <line x1="12" y1="17.8" x2="12" y2="21"></line>
+            <line x1="3" y1="12" x2="6.2" y2="12"></line>
+            <line x1="17.8" y1="12" x2="21" y2="12"></line>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">ApertureLab</span>
+          <span class="brand-subtitle">Neural Refocusing Studio</span>
+        </div>
+      </div>
+
+      <!-- View Mode Switcher -->
+      <nav class="mode-switcher" aria-label="Inspection view mode">
+        <button class="mode-btn active" data-view="single" title="Single refocused view">Single</button>
+        <button class="mode-btn" data-view="split" title="Draggable split-screen comparator">Split</button>
+        <button class="mode-btn" data-view="compare" title="2x2 method comparison grid">2&times;2 Compare</button>
+        <button class="mode-btn" data-view="maps" title="Depth and signed CoC optical maps">Optical Maps</button>
+      </nav>
+
+      <!-- Action Toolbar -->
+      <div class="topbar-actions">
+        <button id="loupeToggle" class="tool-btn" title="Toggle 3x Boundary Magnifier Loupe (L)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            <line x1="11" y1="8" x2="11" y2="14"></line>
+            <line x1="8" y1="11" x2="14" y2="11"></line>
+          </svg>
+          <span>3&times; Loupe</span>
+        </button>
+
+        <label class="tool-btn upload-trigger" title="Upload an image (JPG, PNG, WebP)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <span>Upload</span>
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+        </label>
+
+        <button id="downloadBtn" class="primary-btn" disabled title="Download current refocused image as PNG">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Export PNG</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Studio Workspace -->
+    <main class="workspace">
+      <!-- Viewport Stage -->
+      <section class="viewport-area" id="dropZone">
+        <!-- Context Sub-bar (for Split mode / Maps mode / Focus HUD) -->
+        <div class="viewport-hud">
+          <div class="hud-pill" id="focusReadout">
+            <span class="hud-dot"></span>
+            <span id="focusReadoutText">Click photo to set focus plane</span>
+          </div>
+
+          <div class="hud-subcontrols hidden" id="splitControls">
+            <span class="sub-label">Left Side:</span>
+            <div class="mini-seg">
+              <button class="mini-btn active" data-split-left="original">Original</button>
+              <button class="mini-btn" data-split-left="uniform">Uniform Blur</button>
+            </div>
+          </div>
+
+          <div class="hud-subcontrols hidden" id="mapControls">
+            <div class="mini-seg">
+              <button class="mini-btn active" data-map="refined">Refined Depth</button>
+              <button class="mini-btn" data-map="raw">Raw Depth</button>
+              <button class="mini-btn" data-map="coc">Signed CoC</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Single / Split / Optical Maps Canvas Stage -->
+        <div class="canvas-stage" id="canvasStage">
+          <canvas id="studioCanvas"></canvas>
+
+          <!-- Loading / Busy Overlay -->
+          <div class="busy-badge hidden" id="busyBadge">
+            <span class="spinner"></span>
+            <span id="busyText">Rendering...</span>
+          </div>
+
+          <!-- Empty State -->
+          <div class="empty-state" id="emptyState">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5">
+                <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+            </div>
+            <h2>Drop a photo or pick a sample scene</h2>
+            <p>Monocular depth is estimated once per photo, then click anywhere to refocus in real time.</p>
+          </div>
+
+          <!-- Map Legend -->
+          <div class="map-legend hidden" id="mapLegend">
+            <span id="legendLeft">Far (0.0)</span>
+            <div class="legend-bar inferno" id="legendBar"></div>
+            <span id="legendRight">Near (1.0)</span>
+          </div>
+        </div>
+
+        <!-- 2x2 Method Comparison Grid -->
+        <div class="compare-grid hidden" id="compareGrid">
+          <div class="compare-card" data-method="uniform">
+            <div class="compare-card-header">
+              <span class="compare-title">Uniform Blur</span>
+              <span class="compare-meta" id="cmp-ms-uniform">-- ms</span>
+            </div>
+            <div class="compare-img-wrap">
+              <img id="cmp-img-uniform" alt="Uniform Blur comparison" />
+            </div>
+          </div>
+
+          <div class="compare-card" data-method="naive_depth">
+            <div class="compare-card-header">
+              <span class="compare-title">Naive Depth Blur</span>
+              <span class="compare-meta" id="cmp-ms-naive_depth">-- ms</span>
+            </div>
+            <div class="compare-img-wrap">
+              <img id="cmp-img-naive_depth" alt="Naive Depth Blur comparison" />
+            </div>
+          </div>
+
+          <div class="compare-card featured" data-method="occlusion_layered">
+            <div class="compare-card-header">
+              <span class="compare-title">Occlusion-Aware Layered</span>
+              <span class="compare-meta" id="cmp-ms-occlusion_layered">-- ms</span>
+            </div>
+            <div class="compare-img-wrap">
+              <img id="cmp-img-occlusion_layered" alt="Occlusion-Aware Layered comparison" />
+            </div>
+          </div>
+
+          <div class="compare-card" data-method="gather_bokeh">
+            <div class="compare-card-header">
+              <span class="compare-title">Gather Bokeh</span>
+              <span class="compare-meta" id="cmp-ms-gather_bokeh">-- ms</span>
+            </div>
+            <div class="compare-img-wrap">
+              <img id="cmp-img-gather_bokeh" alt="Gather Bokeh comparison" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Inspector Sidebar -->
+      <aside class="inspector">
+        <!-- Sample Gallery -->
+        <section class="panel">
+          <div class="panel-header">
+            <h3>Scene Gallery</h3>
+            <span class="panel-tag" id="sampleCount">0 scenes</span>
+          </div>
+          <div class="sample-grid" id="sampleGrid"></div>
+        </section>
+
+        <!-- Focus Plane Controls -->
+        <section class="panel">
+          <div class="panel-header">
+            <h3>Focus Plane</h3>
+            <div class="preset-group" id="presetGroup">
+              <button class="preset-btn" data-preset="near">Near</button>
+              <button class="preset-btn" data-preset="mid">Mid</button>
+              <button class="preset-btn" data-preset="far">Far</button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Focal Depth</span>
+              <span class="control-val" id="valFocusDepth">0.75</span>
+            </div>
+            <input id="sliderFocusDepth" type="range" min="0" max="1" step="0.01" value="0.75" />
+            <div class="range-hints">
+              <span>Far (0.00)</span>
+              <span>Near (1.00)</span>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Focal Range (DoF)</span>
+              <span class="control-val" id="valFocalRange">0.05</span>
+            </div>
+            <input id="sliderFocalRange" type="range" min="0" max="0.25" step="0.005" value="0.05" />
+          </div>
+        </section>
+
+        <!-- Lens & Aperture Controls -->
+        <section class="panel">
+          <div class="panel-header">
+            <h3>Lens &amp; Bokeh</h3>
+            <span class="panel-tag" id="apertureBadge">f/2.8</span>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Aperture (f-stop)</span>
+              <span class="control-val" id="valAperture">f/2.8</span>
+            </div>
+            <input id="sliderFStop" type="range" min="0" max="100" step="1" value="35" />
+            <div class="range-hints">
+              <span>f/1.2 (Shallow)</span>
+              <span>f/16 (Deep)</span>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Max Blur Radius</span>
+              <span class="control-val" id="valMaxBlur">24 px</span>
+            </div>
+            <input id="sliderMaxBlur" type="range" min="4" max="48" step="1" value="24" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Specular Highlight Boost</span>
+              <span class="control-val" id="valHighlight">0.4</span>
+            </div>
+            <input id="sliderHighlight" type="range" min="0" max="3" step="0.1" value="0.4" />
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Bokeh Aperture Shape</span>
+            </div>
+            <div class="seg-control" id="shapeControl">
+              <button class="seg-btn active" data-shape="disk">Disk</button>
+              <button class="seg-btn" data-shape="hexagon">Hexagon</button>
+              <button class="seg-btn" data-shape="gaussian">Gaussian</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Renderer & Refinement Controls -->
+        <section class="panel">
+          <div class="panel-header">
+            <h3>Renderer &amp; Depth</h3>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Refocusing Method</span>
+            </div>
+            <select id="selectMethod" class="studio-select">
+              <option value="occlusion_layered" selected>Occlusion-Aware Layered</option>
+              <option value="gather_bokeh">Gather Bokeh</option>
+              <option value="naive_depth">Naive Depth Blur</option>
+              <option value="uniform">Uniform Blur</option>
+            </select>
+          </div>
+
+          <div class="control-row">
+            <div class="control-label">
+              <span>Depth Layers</span>
+              <span class="control-val" id="valLayers">12</span>
+            </div>
+            <input id="sliderLayers" type="range" min="4" max="24" step="1" value="12" />
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title">RGB-Guided Refinement</span>
+              <span class="toggle-sub">Aligns depth edges to RGB boundaries</span>
+            </div>
+            <label class="switch">
+              <input id="toggleGuided" type="checkbox" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- Bottom Telemetry Status Bar -->
+    <footer class="telemetry-bar">
+      <div class="telemetry-group">
+        <span class="tel-pill">
+          <span class="tel-label">DEVICE</span>
+          <span class="tel-val accent" id="telDevice">--</span>
+        </span>
+        <span class="tel-pill">
+          <span class="tel-label">MODEL</span>
+          <span class="tel-val" id="telModel">--</span>
+        </span>
+        <span class="tel-pill">
+          <span class="tel-label">RES</span>
+          <span class="tel-val" id="telRes">--</span>
+        </span>
+      </div>
+      <div class="telemetry-group">
+        <span class="tel-pill">
+          <span class="tel-label">DEPTH</span>
+          <span class="tel-val" id="telDepthMs">-- ms</span>
+        </span>
+        <span class="tel-pill">
+          <span class="tel-label">RENDER</span>
+          <span class="tel-val accent" id="telRenderMs">-- ms</span>
+        </span>
+        <span class="tel-status" id="telStatus">Ready</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
