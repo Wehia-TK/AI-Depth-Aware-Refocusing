@@ -1,0 +1,30 @@
+* text=auto eol=lf
+
+# Ensure shell scripts and git hooks strictly use LF on Windows
+.githooks/* text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.tex text eol=lf
+*.bib text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+
+# PowerShell scripts
+*.ps1 text eol=crlf
+
+# Binary media & documents
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.mp4 binary
+*.pdf binary
+*.npy binary
+*.npz binary

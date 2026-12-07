@@ -1,0 +1,52 @@
+# Python & Virtual Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Model Weights & Runtime Caches (re-downloadable via documented commands)
+.cache/
+models_cache/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.bin
+
+# Temporary / Generated Artifacts
+tmp/
+*.tmp
+*.log
+*.zip
+
+# LaTeX Intermediate Build Files (keep Paper/Paper.pdf when intentionally built)
+Paper/*.aux
+Paper/*.bbl
+Paper/*.blg
+Paper/*.fdb_latexmk
+Paper/*.fls
+Paper/*.log
+Paper/*.out
+Paper/*.synctex.gz
+Paper/*.toc
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

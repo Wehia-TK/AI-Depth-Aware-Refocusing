@@ -1,0 +1,39 @@
+#!/usr/bin/env sh
+# GitFlow branch policy guard
+# Prevents accidental direct non-merge commits to `main` after initial bootstrap,
+# and validates that working branches follow GitFlow naming conventions.
+
+BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || echo "DETACHED")
+GIT_DIR=$(git rev-parse --git-dir)
+
+# Allow commits during an active merge (e.g., merging release/* or hotfix/* into main)
+if [ -f "$GIT_DIR/MERGE_HEAD" ]; then
+  exit 0
+fi
+
+# Block direct commits to `main` once it already has an initial commit
+if [ "$BRANCH" = "main" ] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+  echo ""
+  echo "ERROR: Direct commits to 'main' are forbidden by GitFlow."
+  echo "  Create a 'feature/tkt-XX-<slug>' branch from 'develop', or a 'hotfix/<slug>' branch from 'main'."
+  echo ""
+  exit 1
+fi
+
+# Validate GitFlow branch naming for all branches
+case "$BRANCH" in
+  main|develop|DETACHED)
+    exit 0
+    ;;
+  feature/*|release/*|hotfix/*|bugfix/*)
+    exit 0
+    ;;
+  *)
+    echo ""
+    echo "ERROR: Branch name '$BRANCH' does not follow GitFlow conventions."
+    echo "  Allowed prefixes: feature/*, release/*, hotfix/*, bugfix/* (plus main and develop)."
+    echo "  Example: git checkout -b feature/tkt-01-depth-estimation develop"
+    echo ""
+    exit 1
+    ;;
+esac
