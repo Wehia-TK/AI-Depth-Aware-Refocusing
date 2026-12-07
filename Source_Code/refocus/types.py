@@ -45,7 +45,8 @@ class FocusParams:
     highlight_boost: float = 0.0
     use_guided_refinement: bool = True
     guided_radius: int = 8
-    guided_eps: float = 1e-3
+    guided_eps: float = 2e-4
+    subject_lock: bool = False
     method: RendererMethod = "occlusion_layered"
 
     def __post_init__(self) -> None:

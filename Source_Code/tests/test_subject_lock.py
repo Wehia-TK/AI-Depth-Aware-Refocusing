@@ -1,0 +1,153 @@
+"""Unit tests for AI Subject-Aware Focus Lock, silhouette matting, and held-object merging."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from refocus.depth import MockDepthEstimator
+from refocus.optics import (
+    MaskRCNNSubjectSegmenter,
+    MockSubjectSegmenter,
+    SubjectInstance,
+    SubjectSegmentationResult,
+    SubjectSegmenter,
+    ThinLensCoCEngine,
+    apply_subject_focus_lock,
+    refine_subject_matte,
+    select_subject_at_point,
+)
+from refocus.pipeline import RefocusPipeline
+from refocus.types import DepthResult, FocusParams
+
+
+def test_subject_segmenter_protocol_conformance() -> None:
+    assert isinstance(MaskRCNNSubjectSegmenter(), SubjectSegmenter)
+    assert isinstance(MockSubjectSegmenter(), SubjectSegmenter)
+
+
+def test_select_subject_merges_held_phone_and_excludes_other_person() -> None:
+    h, w = 120, 160
+    depth = np.full((h, w), 0.15, dtype=np.float32)
+
+    # Person A on the right (d = 0.85) holding a phone (d = 0.88)
+    mask_a = np.zeros((h, w), dtype=np.float32)
+    mask_a[20:110, 95:145] = 0.95
+    depth[20:110, 95:145] = 0.85
+
+    mask_phone = np.zeros((h, w), dtype=np.float32)
+    mask_phone[48:64, 112:126] = 0.90
+    depth[48:64, 112:126] = 0.88
+
+    # Person B on the left (d = 0.45)
+    mask_b = np.zeros((h, w), dtype=np.float32)
+    mask_b[30:110, 15:60] = 0.95
+    depth[30:110, 15:60] = 0.45
+
+    seg = SubjectSegmentationResult(
+        instances=[
+            SubjectInstance("person", 0.99, mask_a, (95, 20, 145, 110)),
+            SubjectInstance("cell phone", 0.85, mask_phone, (112, 48, 126, 64)),
+            SubjectInstance("person", 0.97, mask_b, (15, 30, 60, 110)),
+        ],
+        model_name="mock",
+        inference_ms=0.1,
+    )
+
+    # Clicking right on the phone should lock onto Person A + phone, NOT Person B
+    picked = select_subject_at_point(seg, x=118, y=55, depth_map=depth)
+    assert picked is not None
+    combined, label = picked
+    assert label == "person"
+    assert float(combined[55, 118]) > 0.85  # phone included
+    assert float(combined[100, 120]) > 0.85  # Person A's feet included
+    assert float(combined[70, 35]) < 0.05  # Person B excluded
+
+    # Clicking background wall returns None
+    assert select_subject_at_point(seg, x=75, y=10, depth_map=depth) is None
+
+
+def test_refine_subject_matte_snaps_blurry_mask_to_rgb_silhouette(
+    synthetic_step_scene: tuple[np.ndarray, np.ndarray],
+) -> None:
+    rgb, depth = synthetic_step_scene
+    gt_mask = (depth > 0.5).astype(np.float32)
+    coarse_mask = cv2.GaussianBlur(gt_mask, (0, 0), sigmaX=6.0)
+
+    refined = refine_subject_matte(rgb, coarse_mask, depth_map=depth, radius=6, eps=1e-4)
+
+    coarse_mae = float(np.mean(np.abs(coarse_mask - gt_mask)))
+    refined_mae = float(np.mean(np.abs(refined - gt_mask)))
+    assert refined_mae < coarse_mae * 0.65, (
+        f"Expected RGB-guided matting to sharpen mask (coarse={coarse_mae:.4f}, refined={refined_mae:.4f})"
+    )
+
+
+def test_subject_lock_keeps_leaning_person_sharp_head_to_toe() -> None:
+    h, w = 128, 160
+    # Leaning person spans depth 0.72 (head) -> 0.84 (torso) -> 0.95 (feet)
+    depth = np.full((h, w), 0.15, dtype=np.float32)
+    person_mask = np.zeros((h, w), dtype=np.float32)
+    person_mask[16:116, 90:136] = 1.0
+    body_ramp = np.linspace(0.72, 0.95, 100, dtype=np.float32)[:, None]
+    depth[16:116, 90:136] = body_ramp
+
+    # Second person farther away at d = 0.40
+    depth[24:112, 16:56] = 0.40
+
+    params = FocusParams(
+        focus_depth=0.84,
+        aperture=1.4,
+        max_blur_radius=20.0,
+        focal_range=0.05,
+        subject_lock=True,
+    )
+    engine = ThinLensCoCEngine()
+    d_eff, coc_locked, d_anchor = apply_subject_focus_lock(depth, person_mask, params, engine)
+
+    assert 0.78 <= d_anchor <= 0.89
+    # Head, torso, AND feet of locked person must all have exact CoC == 0.0
+    assert float(np.max(np.abs(coc_locked[16:116, 90:136]))) == 0.0
+    assert float(np.max(np.abs(d_eff[16:116, 90:136] - d_anchor))) < 1e-5
+    # Other person at d=0.40 must still be blurred (negative background CoC)
+    assert float(np.mean(coc_locked[40:90, 25:45])) < -6.0
+
+
+def test_pipeline_subject_lock_end_to_end(
+    synthetic_step_scene: tuple[np.ndarray, np.ndarray],
+) -> None:
+    rgb, depth = synthetic_step_scene
+    # Give foreground box a strong internal depth ramp (0.70 top -> 0.98 bottom)
+    ramped_depth = depth.copy()
+    ramped_depth[32:96, 48:112] = np.linspace(0.70, 0.98, 64, dtype=np.float32)[:, None]
+
+    fg_mask = (depth > 0.5).astype(np.float32)
+    inst = SubjectInstance("person", 0.98, fg_mask, (48, 32, 112, 96))
+    pipe = RefocusPipeline(
+        depth_estimator=MockDepthEstimator(),
+        subject_segmenter=MockSubjectSegmenter([inst]),
+    )
+    depth_res = DepthResult(
+        raw_depth=ramped_depth,
+        refined_depth=ramped_depth,
+        model_name="mock",
+        device="cpu",
+        inference_ms=0.5,
+    )
+    params = FocusParams(
+        focus_point=(80, 64),
+        aperture=1.4,
+        max_blur_radius=18.0,
+        focal_range=0.04,
+        subject_lock=True,
+        method="occlusion_layered",
+    )
+
+    out = pipe.refocus(rgb, params, depth_result=depth_res)
+    assert out.metadata["subject_locked"] is True
+    assert out.metadata["locked_subject_label"] == "person"
+    # Both top ("head") and bottom ("feet") of locked subject remain razor-sharp
+    top_err = float(np.mean(np.abs(out.image_rgb[36:46, 56:104] - rgb[36:46, 56:104])))
+    bot_err = float(np.mean(np.abs(out.image_rgb[82:92, 56:104] - rgb[82:92, 56:104])))
+    assert top_err < 0.015, f"Top of locked subject blurred (err={top_err:.4f})"
+    assert bot_err < 0.015, f"Bottom of locked subject blurred (err={bot_err:.4f})"

@@ -65,7 +65,7 @@ class SampleEntry:
 
 @dataclass
 class SessionState:
-    """Cached image and depth estimation state for an active studio session."""
+    """Cached image, depth, and optional instance segmentation state for an active session."""
 
     session_id: str
     source_name: str
@@ -73,6 +73,8 @@ class SessionState:
     depth_result: DepthResult
     width: int
     height: int
+    cache_key: str | None = None
+    segmentation_result: Any = None
 
 
 class SampleSessionRequest(BaseModel):
@@ -90,11 +92,12 @@ class RefocusRequest(BaseModel):
     focus_y: int | None = Field(default=None, ge=0)
     aperture: float = Field(1.0, ge=0.0, le=5.0)
     max_blur_radius: float = Field(24.0, ge=0.0, le=80.0)
-    focal_range: float = Field(0.05, ge=0.0, le=1.0)
+    focal_range: float = Field(0.07, ge=0.0, le=1.0)
     bokeh_shape: BokehShape = "disk"
     num_layers: int = Field(12, ge=2, le=32)
     highlight_boost: float = Field(0.0, ge=0.0, le=5.0)
     use_guided_refinement: bool = True
+    subject_lock: bool = True
     method: RendererMethod = "occlusion_layered"
 
     @model_validator(mode="after")
@@ -113,11 +116,12 @@ class CompareRequest(BaseModel):
     focus_y: int | None = Field(default=None, ge=0)
     aperture: float = Field(1.0, ge=0.0, le=5.0)
     max_blur_radius: float = Field(24.0, ge=0.0, le=80.0)
-    focal_range: float = Field(0.05, ge=0.0, le=1.0)
+    focal_range: float = Field(0.07, ge=0.0, le=1.0)
     bokeh_shape: BokehShape = "disk"
     num_layers: int = Field(12, ge=2, le=32)
     highlight_boost: float = Field(0.0, ge=0.0, le=5.0)
     use_guided_refinement: bool = True
+    subject_lock: bool = True
     methods: list[RendererMethod] = Field(
         default_factory=lambda: list(RENDERER_METHODS),  # type: ignore[arg-type]
         min_length=1,
@@ -297,6 +301,7 @@ def create_app(
             depth_result=depth_result,
             width=w,
             height=h,
+            cache_key=cache_key,
         )
         while len(sessions) > MAX_SESSIONS:
             sessions.popitem(last=False)
@@ -346,6 +351,7 @@ def create_app(
             num_layers=req.num_layers,
             highlight_boost=req.highlight_boost,
             use_guided_refinement=req.use_guided_refinement,
+            subject_lock=req.subject_lock,
             method=method,
         )
 
@@ -431,16 +437,39 @@ def create_app(
             focus_presets=entry.focus_presets,
         )
 
+    def _ensure_session_segmentation(session: SessionState, params: FocusParams) -> Any:
+        if not params.subject_lock or params.focus_point is None:
+            return None
+        if session.segmentation_result is not None:
+            return session.segmentation_result
+        segment_fn = getattr(active_pipeline, "segment_subjects", None)
+        if callable(segment_fn):
+            session.segmentation_result = segment_fn(
+                session.image_rgb,
+                cache_key=session.cache_key,
+            )
+            return session.segmentation_result
+        return None
+
     @app.post("/api/refocus")
     def refocus_endpoint(req: RefocusRequest) -> dict[str, Any]:
         session = _get_session(req.session_id)
         params = _build_focus_params(req, session, method=req.method)
+        seg_result = _ensure_session_segmentation(session, params)
 
-        result = active_pipeline.refocus(
-            session.image_rgb,
-            params,
-            depth_result=session.depth_result,
-        )
+        if seg_result is not None:
+            result = active_pipeline.refocus(
+                session.image_rgb,
+                params,
+                depth_result=session.depth_result,
+                segmentation_result=seg_result,  # type: ignore[call-arg]
+            )
+        else:
+            result = active_pipeline.refocus(
+                session.image_rgb,
+                params,
+                depth_result=session.depth_result,
+            )
         resolved_depth = _resolve_focus_depth(
             params=params,
             depth_used=result.depth_used,
@@ -455,20 +484,32 @@ def create_app(
             "resolved_focus_depth": round(float(resolved_depth), 4),
             "render_ms": round(float(result.render_ms), 2),
             "method": result.method,
+            "subject_locked": bool(result.metadata.get("subject_locked", False)),
+            "locked_subject": result.metadata.get("locked_subject_label"),
         }
 
     @app.post("/api/compare")
     def compare_endpoint(req: CompareRequest) -> dict[str, Any]:
         session = _get_session(req.session_id)
         params = _build_focus_params(req, session, method=req.methods[0])
+        seg_result = _ensure_session_segmentation(session, params)
 
         t0 = time.perf_counter()
-        results_map = active_pipeline.compare_methods(
-            session.image_rgb,
-            params,
-            req.methods,
-            depth_result=session.depth_result,
-        )
+        if seg_result is not None:
+            results_map = active_pipeline.compare_methods(
+                session.image_rgb,
+                params,
+                req.methods,
+                depth_result=session.depth_result,
+                segmentation_result=seg_result,  # type: ignore[call-arg]
+            )
+        else:
+            results_map = active_pipeline.compare_methods(
+                session.image_rgb,
+                params,
+                req.methods,
+                depth_result=session.depth_result,
+            )
         total_ms = (time.perf_counter() - t0) * 1000.0
 
         resolved_depth = float(params.focus_depth)

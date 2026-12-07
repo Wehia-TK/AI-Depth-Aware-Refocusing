@@ -34,9 +34,7 @@ class GuidedDepthRefiner:
         if self._subsample is not None:
             return self._subsample
         min_dim = min(h, w)
-        if min_dim >= 512 and radius >= 4:
-            return 4
-        if min_dim >= 256 and radius >= 2:
+        if min_dim >= 768 and radius >= 6:
             return 2
         return 1
 
