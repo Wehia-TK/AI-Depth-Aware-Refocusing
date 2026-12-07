@@ -163,10 +163,29 @@ class OcclusionLayeredBokehRenderer:
 
         work_img, boost_val = apply_highlight_boost(img, params.highlight_boost)
 
-        c_min = float(np.min(coc))
-        c_max = float(np.max(coc))
+        # Suppress 1-pixel focal-plane cliff-crossing speckles:
+        # Where a blurred foreground edge (coc > +2 px) directly abuts a blurred background
+        # (coc < -2 px), anti-aliased depth interpolation can cross coc == 0 for a single pixel,
+        # stamping floating sharp dots onto thin chains/railings. Real in-focus silhouettes have
+        # either max <= 0 or min >= 0 and are completely unaffected.
+        k3 = np.ones((3, 3), dtype=np.uint8)
+        coc_min_3 = cv2.erode(coc, k3, borderType=cv2.BORDER_REPLICATE)
+        coc_max_3 = cv2.dilate(coc, k3, borderType=cv2.BORDER_REPLICATE)
+        cliff_crossing = (
+            (coc_min_3 < np.float32(-2.0))
+            & (coc_max_3 > np.float32(2.0))
+            & (np.abs(coc) < np.float32(1.5))
+        )
+        if np.any(cliff_crossing):
+            snapped = np.where(coc >= np.float32(0.0), coc_max_3, coc_min_3)
+            coc_clean = np.where(cliff_crossing, snapped, coc).astype(np.float32)
+        else:
+            coc_clean = coc
+
+        c_min = float(np.min(coc_clean))
+        c_max = float(np.max(coc_clean))
         centers = _build_layer_centers(c_min, c_max, params.num_layers)
-        strata = _build_tent_strata(coc, centers)
+        strata = _build_tent_strata(coc_clean, centers)
 
         canvas_rgb = np.zeros((h, w, 3), dtype=np.float32)
         canvas_alpha = np.zeros((h, w), dtype=np.float32)

@@ -44,8 +44,8 @@ class FocusParams:
     num_layers: int = 12
     highlight_boost: float = 0.0
     use_guided_refinement: bool = True
-    guided_radius: int = 8
-    guided_eps: float = 2e-4
+    guided_radius: int = 5
+    guided_eps: float = 2e-3
     subject_lock: bool = False
     method: RendererMethod = "occlusion_layered"
 
