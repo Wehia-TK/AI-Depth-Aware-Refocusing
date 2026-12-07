@@ -5,13 +5,12 @@ opencv-python>=4.9.0
 Pillow>=10.2.0
 scikit-image>=0.22.0
 
-# AI Depth Estimation (Depth Anything V2) & GPU Acceleration
-# Note: For NVIDIA CUDA 12.x on Windows, install PyTorch via:
-#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# AI Depth Estimation (Depth Anything V2) — CPU-only PyTorch recommended
+# Install CPU-only PyTorch first to avoid unnecessary CUDA binaries:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 torch>=2.2.0
 torchvision>=0.17.0
 transformers>=4.44.0
-accelerate>=0.30.0
 
 # Interactive Refocusing Web Studio (FastAPI + HTML5 Canvas)
 fastapi>=0.111.0

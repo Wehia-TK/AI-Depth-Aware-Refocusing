@@ -31,14 +31,13 @@ An interactive post-capture refocusing system that estimates monocular scene dis
 └── README.md            # Project overview & reproducibility instructions
 ```
 
-## Quick Environment Setup (Python 3.12 Recommended)
+## Quick Environment Setup (Python 3.12, CPU-Only)
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-# Optional CUDA 12.4 GPU acceleration on NVIDIA GPUs:
-# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 pip install -r Source_Code/requirements.txt
 pytest Source_Code/tests
 ```

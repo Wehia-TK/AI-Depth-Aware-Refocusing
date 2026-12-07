@@ -49,7 +49,7 @@ Modern, dark-themed computational photography studio (pure HTML5/CSS/JS — zero
 - **Live Telemetry Bar**: Depth latency (ms), Refocus latency (ms), Active Device (CUDA/CPU), Image Resolution, and **Download Refocused PNG** button.
 
 ### 3. Launcher (`Source_Code/run_app.py`)
-- CLI flags: `--host 127.0.0.1`, `--port 8000`, `--model v2-small`, `--device auto`, `--mock-depth` (for offline testing).
+- CLI flags: `--host 127.0.0.1`, `--port 8000`, `--model v2-small`, `--device cpu`, `--mock-depth` (for offline testing).
 
 ## Acceptance Criteria
 - [ ] `Source_Code/tests/test_app.py` uses FastAPI `TestClient` with a lightweight mock `RefocusPipelineProtocol` to test `/api/health`, `/api/samples`, `/api/session/upload`, `/api/refocus` (both click coordinates and slider depth), `/api/compare`, and error handling (404 unknown session, 422 invalid params) cleanly offline.

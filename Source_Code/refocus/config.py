@@ -19,8 +19,9 @@ SUPPORTED_DEPTH_MODELS: dict[str, str] = {
     "v2-large": "depth-anything/Depth-Anything-V2-Large-hf",
 }
 
-# Interactive studio defaults
-DEFAULT_MAX_IMAGE_SIDE: int = 1280
+# Interactive studio & hardware defaults (CPU-only safe default)
+DEFAULT_DEVICE: str = "cpu"
+DEFAULT_MAX_IMAGE_SIDE: int = 960
 DEFAULT_HOST: str = "127.0.0.1"
 DEFAULT_PORT: int = 8000
 

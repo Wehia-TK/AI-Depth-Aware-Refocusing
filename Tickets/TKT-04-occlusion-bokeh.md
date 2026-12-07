@@ -35,10 +35,10 @@ Implement the flagship individual technical contribution for Topic 07: physicall
   - Handles edge cases gracefully (zero-radius passthrough, sparse empty layers, extreme apertures).
 
 ### Part C — Vectorized Depth-Aware Gather Bokeh Renderer (`occlusion_bokeh.py`)
-- **`GatherBokehRenderer(use_torch: bool = True)` (`name = "gather_bokeh"`)**:
-  - Real-time/interactive per-pixel depth-gated bokeh sampling using a concentric Vogel-spiral / Fibonacci disk sampling pattern (e.g., 32–48 samples per pixel) vectorized in PyTorch (CUDA if available, CPU fallback) or NumPy.
+- **`GatherBokehRenderer(num_samples: int = 28)` (`name = "gather_bokeh"`)**:
+  - CPU-friendly interactive per-pixel depth-gated bokeh sampling using a concentric Vogel-spiral / Fibonacci disk sampling pattern (24–32 samples per pixel) vectorized cleanly in NumPy/OpenCV (zero GPU requirement).
   - Each neighbor sample $q$ around center pixel $p$ receives a depth-occlusion weight $w(p, q)$ that rejects background pixels leaking onto closer sharp foreground pixels (when $d(q) < d(p) - \delta$ and $|c(p)|$ is small) and rejects sharp foreground pixels bleeding into a distant background pixel (when $d(q) > d(p) + \delta$ and $|c(q)| < \text{dist}(p, q)$).
-  - Provides fast interactive frame times for the live UI (`TKT-08`) and an interesting quality-vs-speed comparison point against `OcclusionLayeredBokehRenderer` in `TKT-09`!
+  - Provides fast interactive CPU frame times for the live UI (`TKT-08`) and a clean quality-vs-speed comparison point against `OcclusionLayeredBokehRenderer` in `TKT-09`!
 
 ## Required Exports
 - `refocus.renderers.kernels`: `make_bokeh_kernel`, `convolve_psf`

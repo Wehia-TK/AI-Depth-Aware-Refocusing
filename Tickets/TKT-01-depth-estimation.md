@@ -15,13 +15,13 @@
 - **Forbidden:** Do NOT edit `Source_Code/refocus/__init__.py`, `requirements.txt`, or any other module.
 
 ## Objective
-Implement monocular relative inverse-depth (disparity) estimation backed by HuggingFace **Depth Anything V2** (`depth-anything/Depth-Anything-V2-Small-hf` default, with `v2-base` and `v2-large` support via `SUPPORTED_DEPTH_MODELS`), automatic CUDA/CPU selection, robust percentile-clipped normalization to `[0.0, 1.0]` (`1.0` = closest foreground, `0.0` = farthest background), and an in-memory + disk `.npy` cache so interactive refocusing never re-runs neural inference on the same image.
+Implement monocular relative inverse-depth (disparity) estimation backed by HuggingFace **Depth Anything V2** (`depth-anything/Depth-Anything-V2-Small-hf` default, with `v2-base` option via `SUPPORTED_DEPTH_MODELS`), **defaulting strictly to CPU (`DEFAULT_DEVICE = "cpu"`)** so broken/absent GPUs never cause driver errors, with robust percentile-clipped normalization to `[0.0, 1.0]` (`1.0` = closest foreground, `0.0` = farthest background), and an in-memory + disk `.npy` cache so interactive refocusing never re-runs neural inference on the same image.
 
 ## Required Exports (`refocus.depth`)
-1. `DepthAnythingV2Estimator(model_key: str = "v2-small", device: str = "auto", cache_dir: Path | None = CACHE_DIR, use_disk_cache: bool = True)` implementing `DepthEstimator` protocol:
+1. `DepthAnythingV2Estimator(model_key: str = "v2-small", device: str = DEFAULT_DEVICE, cache_dir: Path | None = CACHE_DIR, use_disk_cache: bool = True)` implementing `DepthEstimator` protocol:
    - Lazy-loads `AutoImageProcessor` and `AutoModelForDepthEstimation` on first `.estimate(...)` call so importing the class is instant and offline tests work cleanly.
-   - Auto-selects `"cuda"` when `device == "auto"` and `torch.cuda.is_available()`, else `"cpu"`.
-   - Converts float32 RGB `[0, 1]` to PIL `Image`, runs `torch.inference_mode()` (with optional `fp16` autocast on CUDA), bicubic-resizes prediction back to exact input `(H, W)`.
+   - Defaults to `"cpu"` (`DEFAULT_DEVICE`); never probes CUDA unless `device == "cuda"` is explicitly requested.
+   - Converts float32 RGB `[0, 1]` to PIL `Image`, runs `torch.inference_mode()` on CPU, bicubic-resizes prediction back to exact input `(H, W)`.
    - Normalizes raw disparity using robust min/max (e.g., 1st–99th percentile or min-max with `eps=1e-6`, guarding constant arrays) into `float32` `[0.0, 1.0]` where higher = nearer.
    - Measures wall-clock `inference_ms` and sets `from_cache=True` on cache hits.
 2. `MockDepthEstimator(mode: Literal["gradient", "radial", "edge"] = "radial")` implementing `DepthEstimator` protocol:

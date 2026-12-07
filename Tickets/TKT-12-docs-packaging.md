@@ -19,7 +19,7 @@ Finalize practical reproducibility documentation (`README.md`) per Section 06–
 ## Required Deliverables
 1. **Comprehensive `README.md`** (focusing on practical reproducibility rather than repeating the scientific report):
    - Project overview & exact repository tree
-   - Prerequisites (Python 3.12, optional NVIDIA CUDA GPU, disk space) & step-by-step installation commands with exact dependency versions
+   - Prerequisites (Python 3.12, CPU-only execution — no GPU required, disk space) & step-by-step installation commands with exact dependency versions
    - Exact execution commands for:
      - Launching the interactive click-to-focus studio (`python Source_Code/run_app.py`)
      - Running CLI refocusing & method comparison (`python Source_Code/cli.py ...`)

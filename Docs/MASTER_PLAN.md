@@ -21,7 +21,7 @@ Rather than merely invoking a pretrained depth model or applying an off-the-shel
 2. **RGB-Guided Depth-Edge Refinement:** Implements a fast $O(N)$ RGB-guided image filter (He et al.) to snap coarse neural depth edges onto sharp RGB silhouettes before blur synthesis, verified through a controlled ablation study.
 3. **Boundary-Preserving Occlusion-Aware Bokeh Rendering:** Implements both:
    - An **Occlusion-Aware Layered Depth-of-Field Compositor** (back-to-front matting with visibility/alpha normalization and customizable Gaussian, Circular Disk, and Hexagonal aperture PSF kernels + specular highlight boost), and
-   - A **Vectorized Depth-Aware Gather Bokeh Renderer** (PyTorch CUDA/CPU accelerated) that weights neighbor samples by depth-occlusion gating for fast interactive refocusing.
+   - A **Vectorized Depth-Aware Gather Bokeh Renderer** (CPU-optimized NumPy/PyTorch) that weights neighbor samples by depth-occlusion gating for fast interactive refocusing without requiring a GPU.
 4. **Systematic Evaluation & Interactive Refocusing Studio:** Compares **Uniform Blur**, **Naive Depth Blur**, **Occlusion-Aware Layered Bokeh**, and **Gather Bokeh** across synthetic ground-truth scenes and real-world photographs using quantitative boundary-artifact, focus-sharpness, and latency metrics, paired with a real-time click-to-focus web studio featuring split-screen inspection and boundary-zoom loupe.
 
 ---

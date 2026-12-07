@@ -26,7 +26,7 @@ Author a rigorous, concise **3–4 page English scientific report** formatted in
    - Occlusion-aware layered alpha-normalized bokeh compositor & depth-gated gather bokeh (clearly distinguishing the individual technical contribution from pretrained Depth Anything V2!)
    - Interactive web studio design
 6. **IV. Results & Discussion**:
-   - Experimental setup (synthetic GT + real photography datasets, RTX 3060 / CPU hardware from `Results/experiment_manifest.json`)
+   - Experimental setup (synthetic GT + real photography datasets, CPU-only hardware specs from `Results/experiment_manifest.json`)
    - Quantitative comparison table (Uniform vs Naive Depth vs Occlusion-Aware Layered vs Gather Bokeh) directly populated from `Results/tables/`
    - Visual comparisons & zoomed boundary-artifact crops from `Results/figures/`
    - Guided-filter ablation findings & interactive runtime latency analysis

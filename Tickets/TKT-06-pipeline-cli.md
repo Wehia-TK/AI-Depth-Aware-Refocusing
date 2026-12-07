@@ -22,7 +22,7 @@ Connect all Wave 1 modules into a clean, ergonomic, well-tested `RefocusPipeline
    - `get_renderer(method: RendererMethod) -> RefocusRenderer`: returns concrete renderer instance for `"uniform"`, `"naive_depth"`, `"occlusion_layered"`, `"gather_bokeh"` (raises `ValueError` for unknown names).
    - `list_renderers() -> list[str]`: returns canonical ordered list of registered methods.
 2. **Unified Pipeline (`Source_Code/refocus/pipeline.py`)**:
-   - `RefocusPipeline(depth_estimator=None, depth_refiner=None, coc_engine=None, model_key="v2-small", device="auto")` implementing `RefocusPipelineProtocol`:
+   - `RefocusPipeline(depth_estimator=None, depth_refiner=None, coc_engine=None, model_key="v2-small", device="cpu")` implementing `RefocusPipelineProtocol`:
      - Defaults to `DepthAnythingV2Estimator`, `GuidedDepthRefiner`, and `ThinLensCoCEngine`.
      - `estimate_depth(image_rgb, *, cache_key=None, refine=True, guided_radius=8, guided_eps=1e-3) -> DepthResult`
      - `refocus(image_rgb, params, *, depth_result=None, cache_key=None) -> RefocusResult`:

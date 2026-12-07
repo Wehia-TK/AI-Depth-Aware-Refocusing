@@ -26,11 +26,11 @@ Create a single deterministic experiment runner (`Source_Code/tools/run_experime
 3. **Experiment 3 — Focus Sweep & Aperture / Bokeh Shape Demonstration**:
    - Visual grid showing interactive refocusing across Near / Mid / Far focal planes and aperture sweep (`f/1.4`, `f/2.8`, `f/5.6`, `f/11`) plus Gaussian vs Disk vs Hexagon bokeh on specular highlights (`syn_02_bokeh_lights` + real photo).
    - Outputs: `Results/figures/fig_focus_sweep.png`, `Results/figures/fig_bokeh_shapes.png`, `Results/figures/fig_method_comparison_real.png`, `Results/figures/fig_method_comparison_synthetic.png`.
-4. **Experiment 4 — Runtime Latency Benchmark**:
-   - Measures Depth Anything V2 inference time (cold vs cached) and refocusing render time across 3 resolutions (`512x384`, `960x640`, `1280x720`) on available hardware (RTX 3060 CUDA and CPU).
+4. **Experiment 4 — CPU Runtime Latency Benchmark**:
+   - Measures Depth Anything V2 Small inference time on CPU (cold vs cached) and refocusing render time across 3 resolutions (`480x320`, `720x480`, `960x640`) across all 4 rendering methods (`uniform`, `naive_depth`, `gather_bokeh`, `occlusion_layered`).
    - Outputs: `Results/tables/runtime_benchmark.csv`, `Results/figures/fig_runtime_scaling.png`.
 5. **Reproducibility Metadata**:
-   - `Results/experiment_manifest.json` recording exact Python version, PyTorch/CUDA/GPU info, model ID, parameters, timestamps, and git commit hash.
+   - `Results/experiment_manifest.json` recording exact Python version, CPU/RAM/PyTorch info, model ID, parameters, timestamps, and git commit hash.
 
 ## Acceptance Criteria
 - [ ] Running `py -3.12 Source_Code/tools/run_experiments.py` reproduces every file in `Results/` deterministically without manual intervention.
