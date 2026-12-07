@@ -151,3 +151,24 @@ def test_pipeline_subject_lock_end_to_end(
     bot_err = float(np.mean(np.abs(out.image_rgb[82:92, 56:104] - rgb[82:92, 56:104])))
     assert top_err < 0.015, f"Top of locked subject blurred (err={top_err:.4f})"
     assert bot_err < 0.015, f"Bottom of locked subject blurred (err={bot_err:.4f})"
+
+
+def test_subject_hole_punch_blurs_background_through_enclosed_gap(
+    synthetic_step_scene: tuple[np.ndarray, np.ndarray],
+) -> None:
+    """Enclosed distant background gap inside a solid Mask R-CNN polygon must be punched out."""
+    rgb, depth = synthetic_step_scene
+    # Punch a 16x16 distant-background hole (like gap between handlebars/forks) in depth & RGB
+    rgb_gap = rgb.copy()
+    depth_gap = depth.copy()
+    rgb_gap[56:72, 72:88] = np.array([0.12, 0.45, 0.80], dtype=np.float32)
+    depth_gap[56:72, 72:88] = 0.15  # distant background visible through the subject
+
+    # Solid Mask R-CNN polygon fills the gap with 1.0!
+    solid_mask = (depth > 0.5).astype(np.float32)
+    alpha = refine_subject_matte(rgb_gap, solid_mask, depth_map=depth_gap, radius=6, eps=1e-4)
+
+    # Gap center must be punched out (< 0.1) while surrounding subject ring stays locked (> 0.9)
+    assert float(np.mean(alpha[60:68, 76:84])) < 0.10, "Background gap inside polygon was not punched out"
+    assert float(np.mean(alpha[36:46, 56:104])) > 0.90, "Subject body outside gap lost lock"
+
