@@ -1,0 +1,26 @@
+{
+  "scene_id": "syn_02_bokeh_lights",
+  "description": "Dark foreground architectural silhouette (d=0.88) over a twilight night background (d=0.10) with 28 bright circular point-light specular highlights.",
+  "width": 640,
+  "height": 480,
+  "seed": 42,
+  "near_focus_depth": 0.88,
+  "mid_focus_depth": 0.48,
+  "far_focus_depth": 0.1,
+  "max_blur_radius": 22.0,
+  "aperture": 1.0,
+  "focal_range": 0.05,
+  "bokeh_shape": "disk",
+  "depth_planes": [
+    0.1,
+    0.48,
+    0.88
+  ],
+  "files": {
+    "image": "image.png",
+    "gt_depth": "gt_depth.npy",
+    "gt_depth_vis": "gt_depth_vis.png",
+    "gt_dof_near": "gt_dof_near.png",
+    "gt_dof_far": "gt_dof_far.png"
+  }
+}
