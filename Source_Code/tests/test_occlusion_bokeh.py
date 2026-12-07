@@ -330,3 +330,35 @@ def test_constant_image_energy_conservation_on_ramp(
     for renderer in (OcclusionLayeredBokehRenderer(), GatherBokehRenderer(num_samples=28)):
         out = renderer.render(const_img, depth, coc, params).image_rgb
         assert np.max(np.abs(out - const_img)) < 1e-3, f"{renderer.name} failed energy conservation"
+
+
+def test_continuous_foreground_ramp_no_background_blob_leakage() -> None:
+    """Regression test: solid continuous foreground ramp must never leak background blobs."""
+    h, w = 128, 160
+    img = np.ones((h, w, 3), dtype=np.float32)  # Bright white background
+    depth = np.full((h, w), 0.15, dtype=np.float32)
+
+    # Solid dark-red foreground covering bottom half with a continuous depth ramp [0.55, 0.95]
+    img[64:, :, 0] = 0.60
+    img[64:, :, 1] = 0.10
+    img[64:, :, 2] = 0.10
+    ramp = np.linspace(0.55, 0.95, w, dtype=np.float32)[None, :].repeat(64, axis=0)
+    depth[64:, :] = ramp
+
+    params = FocusParams(
+        focus_depth=0.35,
+        aperture=1.2,
+        max_blur_radius=16.0,
+        focal_range=0.04,
+        bokeh_shape="disk",
+        num_layers=12,
+    )
+    coc = _simple_signed_coc(depth, params)
+    out = OcclusionLayeredBokehRenderer().render(img, depth, coc, params).image_rgb
+
+    # Deep inside the solid foreground ramp (well away from the y=64 seam), color must stay pure
+    interior = out[96:, 16:-16]
+    expected = img[96:, 16:-16]
+    max_err = float(np.max(np.abs(interior - expected)))
+    assert max_err < 1e-3, f"Foreground ramp leaked background blobs (max_err={max_err:.4f})"
+

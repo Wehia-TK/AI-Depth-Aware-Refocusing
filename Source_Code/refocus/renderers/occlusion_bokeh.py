@@ -45,46 +45,87 @@ def _validate_coc_map(coc_map: np.ndarray, expected_hw: tuple[int, int]) -> Floa
     return np.ascontiguousarray(arr, dtype=np.float32)
 
 
-def _partition_strata(
-    coc_map: FloatMap,
-    region_mask: NDArray[np.bool_],
-    n_strata: int,
-) -> list[tuple[float, FloatMap]]:
-    """Partition a depth regime into ordered soft-weighted strata (back-to-front).
+def _build_layer_centers(
+    c_min: float,
+    c_max: float,
+    num_layers: int,
+) -> NDArray[np.float32]:
+    """Build strictly increasing signed-CoC layer centers from back to front.
 
-    Returns a list of ``(center_coc, weight_mask)`` pairs where weights sum to 1.0
-    everywhere inside ``region_mask`` and 0.0 everywhere outside ``region_mask``.
+    Always pins ``0.0`` as an exact layer center whenever the scene spans across
+    the focal plane so in-focus pixels receive exact zero-radius sharp compositing
+    while transitions into foreground/background blur remain continuous.
     """
-    if not np.any(region_mask) or n_strata <= 0:
-        return []
+    n_total = max(2, int(num_layers))
+    if abs(c_max - c_min) < 1e-4:
+        return np.array([0.5 * (c_min + c_max)], dtype=np.float32)
 
-    vals = coc_map[region_mask]
-    c_lo = float(np.min(vals))
-    c_hi = float(np.max(vals))
+    has_bg = c_min < -_INFOCUS_COC_THRESHOLD
+    has_fg = c_max > _INFOCUS_COC_THRESHOLD
 
-    if n_strata == 1 or abs(c_hi - c_lo) < 0.25:
-        center = 0.5 * (c_lo + c_hi)
-        return [(center, region_mask.astype(np.float32))]
+    if has_bg and has_fg and n_total >= 3:
+        n_intervals = n_total - 1
+        bg_span = abs(c_min)
+        fg_span = abs(c_max)
+        n_bg = max(1, min(n_intervals - 1, int(round(n_intervals * (bg_span / (bg_span + fg_span))))))
+        n_fg = n_intervals - n_bg
+        bg_centers = np.linspace(c_min, 0.0, n_bg + 1, dtype=np.float32)
+        fg_centers = np.linspace(0.0, c_max, n_fg + 1, dtype=np.float32)[1:]
+        return np.concatenate([bg_centers, fg_centers])
 
-    centers = np.linspace(c_lo, c_hi, n_strata, dtype=np.float32)
-    step = float(c_hi - c_lo) / float(n_strata - 1)
-    t = (coc_map - np.float32(c_lo)) / np.float32(step)
-    mask_f = region_mask.astype(np.float32)
+    if has_bg and c_max >= -_INFOCUS_COC_THRESHOLD:
+        return np.linspace(c_min, 0.0, n_total, dtype=np.float32)
+
+    if has_fg and c_min <= _INFOCUS_COC_THRESHOLD:
+        return np.linspace(0.0, c_max, n_total, dtype=np.float32)
+
+    return np.linspace(c_min, c_max, n_total, dtype=np.float32)
+
+
+def _build_tent_strata(
+    coc_map: FloatMap,
+    centers: NDArray[np.float32],
+) -> list[tuple[float, FloatMap]]:
+    """Compute continuous piecewise-linear (tent) weights summing to 1.0 everywhere."""
+    m = int(centers.size)
+    if m == 1:
+        return [(float(centers[0]), np.ones_like(coc_map, dtype=np.float32))]
 
     strata: list[tuple[float, FloatMap]] = []
-    for idx, center in enumerate(centers):
-        w = np.clip(1.0 - np.abs(t - np.float32(idx)), 0.0, 1.0) * mask_f
+    for k in range(m):
+        ck = float(centers[k])
+        w = np.zeros_like(coc_map, dtype=np.float32)
+
+        if k == 0:
+            w[coc_map <= ck] = 1.0
+        else:
+            c_prev = float(centers[k - 1])
+            left_span = max(ck - c_prev, 1e-6)
+            left_mask = (coc_map > c_prev) & (coc_map <= ck)
+            w[left_mask] = (coc_map[left_mask] - np.float32(c_prev)) / np.float32(left_span)
+
+        if k == m - 1:
+            w[coc_map >= ck] = 1.0
+        else:
+            c_next = float(centers[k + 1])
+            right_span = max(c_next - ck, 1e-6)
+            right_mask = (coc_map > ck) & (coc_map < c_next)
+            w[right_mask] = (np.float32(c_next) - coc_map[right_mask]) / np.float32(right_span)
+
         if float(w.max()) > 1e-6:
-            strata.append((float(center), np.ascontiguousarray(w, dtype=np.float32)))
+            strata.append((ck, np.ascontiguousarray(w, dtype=np.float32)))
+
     return strata
 
 
 class OcclusionLayeredBokehRenderer:
     """Boundary-preserving occlusion-aware layered depth-of-field compositor.
 
-    Decomposes the scene into back-to-front depth strata (background, in-focus,
-    foreground), preventing foreground colors from bleeding into blurred background
-    layers and preventing blurred background from leaking onto sharp foreground edges.
+    Decomposes the scene into a unified back-to-front stack of continuous
+    tent-weighted signed-CoC strata (with an exact zero-blur focal layer) and
+    composites premultiplied RGB + alpha with a single final alpha normalization.
+    This eliminates both foreground/background color-bleeding halos across sharp
+    discontinuities and stepped contour banding on continuous depth ramps.
     """
 
     name: str = "occlusion_layered"
@@ -122,100 +163,50 @@ class OcclusionLayeredBokehRenderer:
 
         work_img, boost_val = apply_highlight_boost(img, params.highlight_boost)
 
-        bg_mask = coc < -_INFOCUS_COC_THRESHOLD
-        infocus_mask = np.abs(coc) <= _INFOCUS_COC_THRESHOLD
-        fg_mask = coc > _INFOCUS_COC_THRESHOLD
-
-        has_bg = bool(np.any(bg_mask))
-        has_infocus = bool(np.any(infocus_mask))
-        has_fg = bool(np.any(fg_mask))
-
-        # Allocate N = params.num_layers across bg / in-focus / fg regimes
-        budget = max(1, params.num_layers - (1 if has_infocus else 0))
-        if has_bg and has_fg:
-            bg_span = float(np.max(np.abs(coc[bg_mask])))
-            fg_span = float(np.max(np.abs(coc[fg_mask])))
-            total_span = max(bg_span + fg_span, 1e-6)
-            n_bg = max(1, min(budget - 1, int(round(budget * (bg_span / total_span)))))
-            n_fg = max(1, budget - n_bg)
-        elif has_bg:
-            n_bg, n_fg = budget, 0
-        elif has_fg:
-            n_bg, n_fg = 0, budget
-        else:
-            n_bg, n_fg = 0, 0
-
-        bg_strata = _partition_strata(coc, bg_mask, n_bg)
-        fg_strata = _partition_strata(coc, fg_mask, n_fg)
+        c_min = float(np.min(coc))
+        c_max = float(np.max(coc))
+        centers = _build_layer_centers(c_min, c_max, params.num_layers)
+        strata = _build_tent_strata(coc, centers)
 
         canvas_rgb = np.zeros((h, w, 3), dtype=np.float32)
         canvas_alpha = np.zeros((h, w), dtype=np.float32)
-        layers_used = 0
+        bg_layers = 0
+        fg_layers = 0
 
-        # 1. Background strata (farthest -> nearest, strictly d < d_f)
-        for center_coc, weight in bg_strata:
+        # Unified back-to-front premultiplied-alpha compositing (farthest -> nearest)
+        for center_coc, weight in strata:
             radius = abs(center_coc)
-            kernel = make_bokeh_kernel(radius, params.bokeh_shape)
-            premult = np.empty((h, w, 4), dtype=np.float32)
-            premult[..., :3] = work_img * weight[..., None]
-            premult[..., 3] = weight
+            if center_coc < -_INFOCUS_COC_THRESHOLD:
+                bg_layers += 1
+            elif center_coc > _INFOCUS_COC_THRESHOLD:
+                fg_layers += 1
 
-            blurred = convolve_psf(premult, kernel)
-            b_rgb = blurred[..., :3]
-            b_a = np.clip(blurred[..., 3], 0.0, 1.0)
+            if radius < _INFOCUS_COC_THRESHOLD:
+                # Exact in-focus plane: razor-sharp with zero convolution overhead
+                b_rgb = work_img * weight[..., None]
+                b_a = weight
+            else:
+                kernel = make_bokeh_kernel(radius, params.bokeh_shape)
+                premult = np.empty((h, w, 4), dtype=np.float32)
+                premult[..., :3] = work_img * weight[..., None]
+                premult[..., 3] = weight
+
+                blurred = convolve_psf(premult, kernel)
+                b_rgb = blurred[..., :3]
+                b_a = np.clip(blurred[..., 3], 0.0, 1.0)
 
             inv_a = 1.0 - b_a
             canvas_rgb = b_rgb + inv_a[..., None] * canvas_rgb
             canvas_alpha = b_a + inv_a * canvas_alpha
-            layers_used += 1
 
-        # Normalize accumulated background by blurred alpha so foreground never bleeds in
-        if layers_used > 0:
-            bg_valid = canvas_alpha > _EPS_ALPHA
-            safe_alpha = np.where(bg_valid, canvas_alpha, 1.0)[..., None]
-            canvas_rgb = np.where(bg_valid[..., None], canvas_rgb / safe_alpha, 0.0).astype(np.float32)
-            canvas_alpha = np.where(bg_valid, 1.0, 0.0).astype(np.float32)
+        # Single final alpha normalization:
+        # - On continuous ramps, overlapping tent weights normalize cleanly to 1.0 (zero blobs/banding)
+        # - On sharp occlusion boundaries, foreground occludes background cleanly without color bleed
+        valid = canvas_alpha > _EPS_ALPHA
+        safe_alpha = np.where(valid, canvas_alpha, 1.0)[..., None]
+        normalized_rgb = np.where(valid[..., None], canvas_rgb / safe_alpha, work_img).astype(np.float32)
 
-        # 2. In-focus stratum (|coc| <= threshold): composite sharply over blurred background
-        if has_infocus:
-            m_focus = infocus_mask.astype(np.float32)
-            canvas_rgb = m_focus[..., None] * work_img + (1.0 - m_focus[..., None]) * canvas_rgb
-            canvas_alpha = np.maximum(canvas_alpha, m_focus)
-            layers_used += 1
-
-        # 3. Disocclusion fill for regions occluded by out-of-focus foreground (prevents dark rings)
-        if has_fg and bool(np.any(canvas_alpha < 0.999)):
-            max_fg_r = float(np.max(coc[fg_mask]))
-            fill_r = max(4.0, min(max_fg_r * 1.5, 48.0))
-            fill_kernel = make_bokeh_kernel(fill_r, "gaussian")
-            fill_in = np.empty((h, w, 4), dtype=np.float32)
-            fill_in[..., :3] = canvas_rgb * canvas_alpha[..., None]
-            fill_in[..., 3] = canvas_alpha
-            fill_blur = convolve_psf(fill_in, fill_kernel)
-            f_rgb = fill_blur[..., :3]
-            f_a = fill_blur[..., 3]
-            f_valid = f_a > _EPS_ALPHA
-            safe_fa = np.where(f_valid, f_a, 1.0)[..., None]
-            extrapolated = np.where(f_valid[..., None], f_rgb / safe_fa, work_img)
-            canvas_rgb = canvas_rgb + (1.0 - canvas_alpha[..., None]) * extrapolated
-            canvas_alpha = np.ones((h, w), dtype=np.float32)
-
-        # 4. Foreground strata (nearest-to-focus -> closest-to-camera, strictly d > d_f)
-        for center_coc, weight in fg_strata:
-            radius = abs(center_coc)
-            kernel = make_bokeh_kernel(radius, params.bokeh_shape)
-            premult = np.empty((h, w, 4), dtype=np.float32)
-            premult[..., :3] = work_img * weight[..., None]
-            premult[..., 3] = weight
-
-            blurred = convolve_psf(premult, kernel)
-            fg_rgb = blurred[..., :3]
-            fg_a = np.clip(blurred[..., 3], 0.0, 1.0)
-
-            canvas_rgb = fg_rgb + (1.0 - fg_a[..., None]) * canvas_rgb
-            layers_used += 1
-
-        out_rgb = invert_highlight_boost(canvas_rgb, boost_val)
+        out_rgb = invert_highlight_boost(normalized_rgb, boost_val)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         return RefocusResult(
@@ -227,9 +218,9 @@ class OcclusionLayeredBokehRenderer:
             params=params,
             metadata={
                 "passthrough": False,
-                "num_layers_used": layers_used,
-                "bg_layers": len(bg_strata),
-                "fg_layers": len(fg_strata),
+                "num_layers_used": len(strata),
+                "bg_layers": bg_layers,
+                "fg_layers": fg_layers,
                 "bokeh_shape": params.bokeh_shape,
             },
         )
