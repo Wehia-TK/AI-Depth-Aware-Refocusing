@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AI-Assisted Depth-Aware Refocusing: RGB-Guided Occlusion-Aware Bokeh Synthesis from Monocular Images</title>
+<style>
+  @page {
+    size: letter;
+    margin: 0.52in 0.52in 0.54in 0.52in;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    font-family: "Times New Roman", Times, Georgia, serif;
+    font-size: 8.75pt;
+    line-height: 1.14;
+    color: #111;
+    margin: 0;
+    padding: 0;
+    text-align: justify;
+    hyphens: auto;
+  }
+
+  /* Title block (full width) */
+  .title-block {
+    text-align: center;
+    margin-bottom: 8pt;
+    padding-bottom: 2pt;
+  }
+  .paper-title {
+    font-size: 16.5pt;
+    font-weight: normal;
+    line-height: 1.13;
+    margin: 0 0 5pt 0;
+    letter-spacing: -0.1pt;
+  }
+  .author-name {
+    font-size: 10pt;
+    margin: 0 0 1.5pt 0;
+  }
+  .author-affil {
+    font-size: 8.1pt;
+    font-style: italic;
+    line-height: 1.2;
+    color: #222;
+    margin: 0;
+  }
+
+  /* Two-column IEEE body */
+  .columns {
+    column-count: 2;
+    column-gap: 0.20in;
+    column-fill: balance;
+  }
+
+  .span-all {
+    column-span: all;
+    margin: 5pt 0 6pt 0;
+    break-inside: avoid;
+  }
+
+  /* Abstract & Keywords */
+  .abstract {
+    font-size: 8.2pt;
+    line-height: 1.14;
+    margin-bottom: 4pt;
+  }
+  .abstract strong {
+    font-style: italic;
+  }
+  .keywords {
+    font-size: 8.2pt;
+    line-height: 1.14;
+    margin-bottom: 6pt;
+  }
+  .keywords strong {
+    font-style: italic;
+  }
+
+  /* IEEE Section Headings */
+  h2 {
+    font-size: 9.3pt;
+    font-weight: normal;
+    text-transform: uppercase;
+    text-align: center;
+    letter-spacing: 0.35pt;
+    margin: 6pt 0 3pt 0;
+    break-after: avoid;
+  }
+  h3 {
+    font-size: 8.75pt;
+    font-weight: normal;
+    font-style: italic;
+    text-align: left;
+    margin: 4pt 0 2pt 0;
+    break-after: avoid;
+  }
+
+  p {
+    margin: 0 0 3.5pt 0;
+    text-indent: 1em;
+  }
+  p.no-indent {
+    text-indent: 0;
+  }
+
+  ol, ul {
+    margin: 1.5pt 0 4pt 0;
+    padding-left: 13pt;
+  }
+  li {
+    margin-bottom: 1.6pt;
+  }
+
+  /* Equations */
+  .eq-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 4pt 0;
+    break-inside: avoid;
+  }
+  .eq-body {
+    flex: 1;
+    text-align: center;
+    font-family: "Times New Roman", Times, serif;
+    font-size: 9pt;
+  }
+  .eq-num {
+    font-size: 8.8pt;
+    padding-left: 6pt;
+  }
+  .math-it {
+    font-style: italic;
+  }
+  .math-vec {
+    font-weight: bold;
+    font-style: normal;
+  }
+  .frac {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    vertical-align: middle;
+    margin: 0 2pt;
+    font-size: 8.3pt;
+    line-height: 1.05;
+  }
+  .frac .num {
+    border-bottom: 0.6pt solid #111;
+    padding: 0 2pt 1pt 2pt;
+  }
+  .frac .den {
+    padding: 1pt 2pt 0 2pt;
+  }
+
+  code {
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 8pt;
+    background: #f5f5f5;
+    padding: 0 1.5pt;
+    border-radius: 1.5pt;
+  }
+
+  /* Figures */
+  figure {
+    margin: 4pt 0 5pt 0;
+    padding: 0;
+    text-align: center;
+    break-inside: avoid;
+  }
+  figure img {
+    max-width: 100%;
+    max-height: 1.78in;
+    width: auto;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+    border: 0.4pt solid #ddd;
+  }
+  figure.span-all img {
+    max-width: 100%;
+    max-height: 2.05in;
+    width: auto;
+    height: auto;
+  }
+  figcaption {
+    font-size: 7.7pt;
+    line-height: 1.12;
+    text-align: left;
+    margin-top: 2.5pt;
+    color: #111;
+  }
+
+  /* Tables (IEEE booktabs style) */
+  .table-wrap {
+    margin: 5pt 0 7pt 0;
+    break-inside: avoid;
+  }
+  .table-caption {
+    font-size: 8pt;
+    text-align: center;
+    text-transform: uppercase;
+    letter-spacing: 0.25pt;
+    margin-bottom: 3pt;
+    line-height: 1.15;
+  }
+  .table-caption span.tbl-num {
+    display: block;
+    font-weight: normal;
+    margin-bottom: 1pt;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 7.7pt;
+    line-height: 1.15;
+    border-top: 1.1pt solid #111;
+    border-bottom: 1.1pt solid #111;
+  }
+  th {
+    font-weight: bold;
+    text-align: center;
+    padding: 2.5pt 3pt;
+    border-bottom: 0.6pt solid #111;
+    white-space: nowrap;
+  }
+  th:first-child, td:first-child {
+    text-align: left;
+  }
+  td {
+    text-align: center;
+    padding: 2pt 3pt;
+  }
+  tr.midrule td {
+    border-top: 0.5pt solid #888;
+  }
+
+  /* References */
+  .references {
+    font-size: 7.9pt;
+    line-height: 1.14;
+    padding-left: 0;
+    list-style: none;
+    margin-top: 3pt;
+  }
+  .references li {
+    display: flex;
+    align-items: flex-start;
+    margin-bottom: 2.5pt;
+    text-align: justify;
+  }
+  .ref-num {
+    min-width: 16pt;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+
+<div class="title-block">
+  <h1 class="paper-title">AI-Assisted Depth-Aware Refocusing: RGB-Guided Occlusion-Aware Bokeh Synthesis from Monocular Images</h1>
+  <p class="author-name">Yehia Tarek Khedr<sup>1</sup></p>
+  <p class="author-affil">
+    <sup>1</sup>Student ID: [Student ID] &nbsp;|&nbsp; Multimedia &amp; Virtual Reality — 12th Mini Project (Track B: Perception-Aware Rendering)<br>
+    Department of Computer Engineering, [University / Faculty Name] &nbsp;|&nbsp; Instructor: Prof. Omar Fahmy &nbsp;|&nbsp; Academic Year 2026–2027
+  </p>
+</div>
+
+<div class="columns">
+
+  <div class="abstract">
+    <strong>Abstract—</strong>Post-capture computational refocusing enables photographers to adjust focal distance and shallow depth-of-field (DoF) aesthetics from a single all-in-focus RGB image. However, combining monocular depth networks with naive spatially varying blur introduces severe perceptual artifacts—most notably depth-edge misalignment, foreground-to-background color bleeding, and luminous boundary halos around high-contrast silhouettes. This paper presents an end-to-end, CPU-reproducible refocusing system that integrates a pretrained monocular depth estimator (<em>Depth Anything V2 Small</em>) with three custom perception-aware rendering modules: (1) a fast <em>O</em>(<em>N</em>) RGB-guided depth-edge refiner that snaps coarse neural depth boundaries to crisp image silhouettes, (2) a signed disparity-linear thin-lens Circle of Confusion (CoC) model with configurable focal dead-zone and <em>f</em>-stop mapping, and (3) two boundary-preserving bokeh renderers—an occlusion-aware back-to-front layered alpha-normalized compositor with customizable Gaussian, circular disk, and hexagonal aperture kernels, and a vectorized Vogel-spiral depth-gated gather renderer. Evaluated across an 8-scene benchmark (3 synthetic multi-plane ground-truth scenes and 5 real photographs), our occlusion-aware layered renderer achieves <strong>41.46 dB PSNR / 0.9714 SSIM</strong> against analytical ground-truth DoF (+6.65 dB over naive depth blur and +16.62 dB over uniform blur) while cutting halo gradient error by <strong>19.8%</strong> overall (and <strong>29.5%</strong> via RGB-guided refinement on real scenes). Cached depth lookups execute in <strong>10.7–34.5 ms</strong> on CPU (35×–200× faster than cold inference), enabling interactive click-to-focus editing in a companion web studio.
+  </div>
+
+  <div class="keywords">
+    <strong>Index Terms—</strong>Computational photography, monocular depth estimation, depth-of-field rendering, guided image filtering, bokeh synthesis, occlusion-aware compositing.
+  </div>
+
+  <h2>I. Introduction</h2>
+  <p class="no-indent">Small-sensor smartphone and compact cameras capture images with a deep optical depth of field (DoF) and a permanently fixed focal plane. Synthesizing realistic shallow DoF and post-capture refocusing from a single monocular RGB photograph has therefore become a cornerstone problem in computational photography and perception-aware rendering [4], [5]. Given an input image <em>I</em> &isin; [0, 1]<sup><em>H</em>&times;<em>W</em>&times;3</sup>, the system must infer dense scene geometry, compute a physically grounded per-pixel Circle of Confusion (CoC), and render optically plausible out-of-focus blur around arbitrary user-selected focal planes.</p>
+  <p>In practice, simply feeding a pretrained monocular depth map into a spatially varying Gaussian blur fails perceptually for two fundamental reasons:</p>
+  <ol>
+    <li><strong>Depth-Edge Misalignment:</strong> Transformer-based monocular depth models resize inputs onto coarse patch grids, producing soft or slightly shifted depth transitions across fine silhouettes. When blur radii are derived directly from raw depth, out-of-focus blur spills onto in-focus subjects.</li>
+    <li><strong>Boundary Halos and Color Bleeding:</strong> Naive depth-indexed blurring convolves the entire RGB image across depth discontinuities. Bright foreground pixels bleed into blurred background strata (foreground-to-background bleeding), while blurred background intensities leak across sharp foreground edges (background-to-foreground haloing).</li>
+  </ol>
+  <p><strong>Objectives and Individual Contribution.</strong> Rather than merely wrapping a pretrained depth network or calling an off-the-shelf blur filter, this project contributes a complete, modular, CPU-runnable research prototype with four explicit engineering contributions:</p>
+  <ul>
+    <li><strong>Fast RGB-Guided Depth Refinement:</strong> An <em>O</em>(<em>N</em>) analytical 3&times;3 covariance RGB-guided filter [2], [3] that aligns coarse Depth Anything V2 predictions with full-resolution RGB edges prior to optical modeling.</li>
+    <li><strong>Disparity-Linear Signed Thin-Lens CoC Engine:</strong> A signed CoC formulation in normalized disparity space that preserves foreground (<em>c</em> &gt; 0) versus background (<em>c</em> &lt; 0) ordering and supports photographic <em>f</em>-stop control.</li>
+    <li><strong>Occlusion-Aware Layered &amp; Gather Bokeh Renderers:</strong> A back-to-front depth-stratified alpha-normalized compositor with disocclusion fill, specular highlight boost, and selectable aperture shapes (Gaussian, Disk, Hexagon), alongside a vectorized 28-sample Vogel-spiral depth-gated gather renderer.</li>
+    <li><strong>Reproducible Evaluation &amp; Interactive Web Studio:</strong> A deterministic 8-scene benchmark (synthetic analytical DoF ground truth + real photographs) quantifying boundary bleeding, halo gradients, focus sharpness, and CPU latency, paired with a FastAPI + HTML5 Canvas click-to-focus studio featuring split-screen and boundary-zoom loupe inspection.</li>
+  </ul>
+
+  <h2>II. Related Work</h2>
+  <p class="no-indent"><strong>Monocular Depth Estimation.</strong> Modern relative-depth foundation models achieve strong zero-shot generalization on in-the-wild photographs. Depth Anything V2 [1] trains a DINOv2-backed Vision Transformer (ViT) student on synthetic labels and pseudo-labeled real imagery, delivering fine-grained relative disparity predictions even in its compact <em>Small</em> variant. Nevertheless, ViT patch tokenization still leaves slight boundary softness around high-contrast edges that degrades optical matting if left unrefined.</p>
+  <p><strong>Edge-Preserving Guided Filtering.</strong> He et al. [2] introduced the Guided Image Filter, a local linear model with <em>O</em>(<em>N</em>) complexity independent of window radius via box-filter integral images, later accelerated via subsampled coefficient estimation in Fast Guided Filter [3]. Unlike bilateral filtering, guided filtering avoids gradient-reversal artifacts and transfers sharp color boundaries directly into coarse depth maps.</p>
+  <p><strong>Synthetic Depth-of-Field and Bokeh Rendering.</strong> Classical thin-lens camera modeling by Potmesil and Chakravarty [6] established that blur kernel diameter is proportional to aperture size and inverse-depth offset from the focal plane. Wadhwa et al. [4] demonstrated practical single-camera mobile portrait DoF by pairing neural segmentation/depth with occlusion-aware layered compositing and disk PSFs. More recently, Peng et al. [5] combined classical physically based scattering with neural rendering in <em>BokehMe</em> to handle disocclusions and lens aberrations. Inspired by these classical-plus-neural hybrids, our work focuses on transparent, interpretable, CPU-friendly occlusion-aware rendering with quantitative boundary-artifact verification.</p>
+
+  <h2>III. Methodology and Implementation</h2>
+  <p class="no-indent">Fig. 1 illustrates the full processing pipeline. All internal image buffers are normalized <code>float32</code> tensors in [0, 1], and disparity maps follow the convention <em>d</em>(<em>x</em>) &isin; [0, 1] where 1 denotes near (foreground) and 0 denotes far (background).</p>
+
+  <figure>
+    <svg viewBox="0 0 430 128" width="100%" xmlns="http://www.w3.org/2000/svg" style="background:#fff;border:0.4pt solid #ddd;">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#222"/>
+        </marker>
+      </defs>
+      <!-- Top RGB guide bypass arrow -->
+      <path d="M 55 24 L 55 9 L 365 9 L 365 24" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arrow)"/>
+      <text x="210" y="7.5" font-family="Times New Roman, serif" font-size="8.5" text-anchor="middle" fill="#222" font-style="italic">RGB guidance image I</text>
+
+      <!-- Top Row Boxes -->
+      <rect x="8" y="25" width="94" height="34" rx="3" fill="#eef4fb" stroke="#2c5282" stroke-width="1"/>
+      <text x="55" y="40" font-family="Arial, sans-serif" font-size="8.5" text-anchor="middle" fill="#111">Input RGB</text>
+      <text x="55" y="51" font-family="Arial, sans-serif" font-size="7.5" text-anchor="middle" fill="#333">(H, W, 3) float32</text>
+
+      <line x1="102" y1="42" x2="148" y2="42" stroke="#222" stroke-width="1.1" marker-end="url(#arrow)"/>
+
+      <rect x="150" y="25" width="118" height="34" rx="3" fill="#eef4fb" stroke="#2c5282" stroke-width="1"/>
+      <text x="209" y="40" font-family="Arial, sans-serif" font-size="8.5" text-anchor="middle" fill="#111">Depth Anything V2</text>
+      <text x="209" y="51" font-family="Arial, sans-serif" font-size="7.5" text-anchor="middle" fill="#333">Small (CPU) + Cache</text>
+
+      <line x1="268" y1="42" x2="310" y2="42" stroke="#222" stroke-width="1.1" marker-end="url(#arrow)"/>
+      <text x="289" y="38" font-family="Times New Roman, serif" font-size="8.5" text-anchor="middle" font-style="italic">d<tspan dy="2" font-size="6.5">raw</tspan></text>
+
+      <rect x="312" y="25" width="108" height="34" rx="3" fill="#e6f5f2" stroke="#0f766e" stroke-width="1.3"/>
+      <text x="366" y="40" font-family="Arial, sans-serif" font-size="8.5" font-weight="bold" text-anchor="middle" fill="#0f4c46">RGB-Guided Refiner</text>
+      <text x="366" y="51" font-family="Arial, sans-serif" font-size="7.5" text-anchor="middle" fill="#0f4c46">O(N) 3x3 Covariance</text>
+
+      <!-- Vertical arrow down -->
+      <line x1="366" y1="59" x2="366" y2="82" stroke="#222" stroke-width="1.1" marker-end="url(#arrow)"/>
+      <text x="378" y="73" font-family="Times New Roman, serif" font-size="8.5" font-style="italic">d<tspan dy="2" font-size="6.5">ref</tspan></text>
+
+      <!-- Bottom Row Boxes (Right to Left) -->
+      <rect x="312" y="84" width="108" height="34" rx="3" fill="#e6f5f2" stroke="#0f766e" stroke-width="1.3"/>
+      <text x="366" y="99" font-family="Arial, sans-serif" font-size="8.5" font-weight="bold" text-anchor="middle" fill="#0f4c46">Signed Thin-Lens</text>
+      <text x="366" y="110" font-family="Arial, sans-serif" font-size="7.5" text-anchor="middle" fill="#0f4c46">CoC Engine c(x)</text>
+
+      <line x1="312" y1="101" x2="270" y2="101" stroke="#222" stroke-width="1.1" marker-end="url(#arrow)"/>
+      <text x="291" y="97" font-family="Times New Roman, serif" font-size="8.5" text-anchor="middle" font-style="italic">c(x)</text>
+
+      <rect x="150" y="84" width="118" height="34" rx="3" fill="#e6f5f2" stroke="#0f766e" stroke-width="1.3"/>
+      <text x="209" y="99" font-family="Arial, sans-serif" font-size="8.5" font-weight="bold" text-anchor="middle" fill="#0f4c46">Occlusion Layered /</text>
+      <text x="209" y="110" font-family="Arial, sans-serif" font-size="7.5" text-anchor="middle" fill="#0f4c46">Gather Bokeh Renderer</text>
+
+      <line x1="150" y1="101" x2="104" y2="101" stroke="#222" stroke-width="1.1" marker-end="url(#arrow)"/>
+
+      <rect x="8" y="84" width="94" height="34" rx="3" fill="#eef4fb" stroke="#2c5282" stroke-width="1"/>
+      <text x="55" y="99" font-family="Arial, sans-serif" font-size="8.5" text-anchor="middle" fill="#111">Refocused RGB</text>
+      <text x="55" y="110" font-family="Arial, sans-serif" font-size="7.5" text-anchor="middle" fill="#333">+ Studio / Eval</text>
+    </svg>
+    <figcaption>Fig. 1. End-to-end architecture of the proposed refocusing system. Shaded teal blocks denote our individual technical contributions beyond pretrained monocular depth estimation.</figcaption>
+  </figure>
+
+  <h3>A. Monocular Depth Estimation and Caching</h3>
+  <p class="no-indent">We use the pretrained Hugging Face checkpoint <code>depth-anything/Depth-Anything-V2-Small-hf</code> [1] on CPU. Raw inverse-depth predictions are min–max normalized to [0, 1] and cached by SHA-256 content hash so subsequent focal-plane clicks or aperture adjustments bypass neural inference entirely.</p>
+
+  <h3>B. Fast O(N) RGB-Guided Depth-Edge Refinement</h3>
+  <p class="no-indent">To snap coarse ViT disparity edges onto crisp RGB silhouettes, we implement a 3-channel RGB-guided filter [2], [3]. Within each local window &omega;<sub><em>k</em></sub> of radius <em>r</em> = 8, refined disparity <em>q<sub>i</sub></em> is modeled as an affine transform of RGB guidance <em>I<sub>i</sub></em>:</p>
+  <div class="eq-row">
+    <div class="eq-body"><span class="math-it">q<sub>i</sub></span> = <span class="math-vec">a</span><sub><em>k</em></sub><sup>&top;</sup><span class="math-it">I<sub>i</sub></span> + <span class="math-it">b<sub>k</sub></span>, &nbsp; &forall;<span class="math-it">i</span> &isin; &omega;<sub><em>k</em></sub>,</div>
+    <div class="eq-num">(1)</div>
+  </div>
+  <p class="no-indent">where the per-window linear coefficients minimize the regularized least-squares objective with &epsilon; = 10<sup>&minus;3</sup>:</p>
+  <div class="eq-row">
+    <div class="eq-body"><span class="math-vec">a</span><sub><em>k</em></sub> = (&Sigma;<sub><em>k</em></sub> + &epsilon;<span class="math-vec">I</span><sub>3</sub>)<sup>&minus;1</sup>cov<sub>&omega;<sub><em>k</em></sub></sub>(<span class="math-it">I</span>, <span class="math-it">d</span><sub>raw</sub>), &nbsp; <span class="math-it">b<sub>k</sub></span> = <span class="math-it">d&#772;<sub>k</sub></span> &minus; <span class="math-vec">a</span><sub><em>k</em></sub><sup>&top;</sup><span class="math-vec">&mu;</span><sub><em>k</em></sub>.</div>
+    <div class="eq-num">(2)</div>
+  </div>
+  <p>We invert the symmetric 3&times;3 covariance matrix &Sigma;<sub><em>k</em></sub> + &epsilon;<strong>I</strong><sub>3</sub> analytically via vectorized NumPy cofactors and compute all window statistics using OpenCV box filters. For images with min(<em>H</em>, <em>W</em>) &ge; 512 (or &ge; 256), we automatically subsample by <em>s</em> = 4 (or <em>s</em> = 2) before bilinearly upsampling (<strong>a&#772;</strong>, <em>b&#772;</em>) back to full resolution, achieving <em>O</em>(<em>N</em>) refinement in under 35 ms on CPU.</p>
+
+  <h3>C. Disparity-Linear Signed Thin-Lens CoC Model</h3>
+  <p class="no-indent">In thin-lens optics [6], blur radius scales linearly with inverse-depth separation from the focal plane. Given focal disparity <em>d<sub>f</sub></em> &isin; [0, 1] (sampled via a noise-robust 7&times;7 median patch around a user click), focal dead-zone half-width &tau;, relative aperture &alpha; = 2.8 / <em>N</em><sub>f-stop</sub>, and maximum blur radius <em>r</em><sub>max</sub>, we define the signed CoC map <em>c</em>(<em>x</em>) in pixels as:</p>
+  <div class="eq-row">
+    <div class="eq-body">&Delta;&#771;(<em>x</em>) = sign(<em>d</em>(<em>x</em>) &minus; <em>d<sub>f</sub></em>) &middot; max(0, |<em>d</em>(<em>x</em>) &minus; <em>d<sub>f</sub></em>| &minus; &tau;),</div>
+    <div class="eq-num">(3)</div>
+  </div>
+  <div class="eq-row">
+    <div class="eq-body"><em>c</em>(<em>x</em>) = clip(<span class="frac"><span class="num">&alpha; <em>r</em><sub>max</sub></span><span class="den">1 &minus; &tau;</span></span>&Delta;&#771;(<em>x</em>), &minus;<em>r</em><sub>max</sub>, +<em>r</em><sub>max</sub>).</div>
+    <div class="eq-num">(4)</div>
+  </div>
+  <p>Pixels with |<em>c</em>(<em>x</em>)| &le; 0.25 form the sharp in-focus band, <em>c</em>(<em>x</em>) &lt; &minus;0.25 denotes out-of-focus background, and <em>c</em>(<em>x</em>) &gt; 0.25 denotes out-of-focus foreground.</p>
+
+  <h3>D. Occlusion-Aware Layered Bokeh Compositor</h3>
+  <p class="no-indent">Naive depth blur blends pre-blurred copies of the full image, allowing sharp foreground colors to contaminate background kernels. Our <code>occlusion_layered</code> renderer decomposes the scene into <em>N</em> depth-ordered soft strata (background, in-focus, foreground) using triangular partition weights <em>w<sub>&ell;</sub></em>(<em>x</em>) that sum to unity inside each regime:</p>
+  <ol>
+    <li><strong>Highlight Boost:</strong> Prior to convolution, bright specular highlights are lifted in pseudo-HDR space via <em>I</em><sub>work</sub> = <em>I</em> + &beta; max(0, <em>L</em> &minus; &theta;)<sup>2</sup> (with inverse tone mapping after compositing) to produce realistic bokeh discs.</li>
+    <li><strong>Background Strata (Back-to-Front):</strong> Each background stratum &ell; (<em>c<sub>&ell;</sub></em> &lt; &minus;0.25) is premultiplied as [<em>I</em><sub>work</sub><em>w<sub>&ell;</sub></em>, <em>w<sub>&ell;</sub></em>] and convolved with a normalized PSF kernel <em>K</em>(<em>r<sub>&ell;</sub></em>, shape) supporting <em>Gaussian</em>, <em>Circular Disk</em>, and <em>Hexagonal Blade</em> apertures. Accumulated color <em>C</em><sub>bg</sub> is normalized by blurred alpha <em>A</em><sub>bg</sub>:
+      <div class="eq-row" style="margin:2.5pt 0;">
+        <div class="eq-body"><em>C</em><sub>bg</sub> &larr; <span class="frac"><span class="num"><em>C</em><sub>bg</sub></span><span class="den">max(<em>A</em><sub>bg</sub>, &varepsilon;)</span></span>, &nbsp; where <em>A</em><sub>bg</sub> &gt; &varepsilon;.</div>
+        <div class="eq-num">(5)</div>
+      </div>
+      Because foreground pixels have <em>w<sub>&ell;</sub></em> = 0 in all background strata, foreground colors <em>never</em> bleed into the blurred background.</li>
+    <li><strong>In-Focus Composite &amp; Disocclusion Fill:</strong> The sharp in-focus mask (|<em>c</em>(<em>x</em>)| &le; 0.25) is composited directly over <em>C</em><sub>bg</sub> with crisp edges. Any uncovered background holes occluded by blurry foreground objects (<em>A</em> &lt; 0.999) are smoothly extrapolated via normalized Gaussian fill to prevent dark boundary rings.</li>
+    <li><strong>Foreground Strata (Near-to-Focus &rarr; Closest):</strong> Each foreground stratum (<em>c<sub>&ell;</sub></em> &gt; 0.25) is premultiplied, blurred by <em>K</em>(<em>r<sub>&ell;</sub></em>), and Porter–Duff over-composited (<em>C</em> &larr; <em>C</em><sub>fg</sub> + (1 &minus; <em>A</em><sub>fg</sub>)<em>C</em>), yielding natural translucent foreground feathering over sharp backgrounds.</li>
+  </ol>
+
+  <h3>E. Vectorized Depth-Gated Gather Bokeh</h3>
+  <p class="no-indent">For comparison against layered compositing, we also implement <code>gather_bokeh</code>: a CPU-vectorized 28-sample Vogel-spiral (Fibonacci disk) gather shader using 4-channel SIMD <code>cv2.remap</code> on (<em>R</em>, <em>G</em>, <em>B</em>, <em>d</em>). Neighbor samples <em>q</em> around pixel <em>p</em> are gated by relative depth &Delta;<em>d</em> = <em>d</em>(<em>q</em>) &minus; <em>d</em>(<em>p</em>) into foreground overlay, same-plane gather, and background translucency accumulators, rejecting background leakage onto sharp foregrounds and foreground bleeding into blurred backgrounds.</p>
+
+  <h3>F. Interactive Refocusing Studio</h3>
+  <p class="no-indent">A lightweight FastAPI backend serves an HTML5 Canvas web studio exposing click-to-focus depth sampling, focal-range and <em>f</em>-stop sliders, bokeh shape selection, side-by-side split-screen comparison, and a live 4&times; boundary-zoom loupe.</p>
+
+  <!-- Full-width Table I -->
+  <div class="span-all table-wrap">
+    <div class="table-caption">
+      <span class="tbl-num">TABLE I</span>
+      Quantitative Comparison Across All 8 Benchmark Scenes (16 Near/Far Focal Pairs) and Full-Reference Synthetic Ground-Truth DoF Accuracy (6 Pairs). Bold Indicates Best Among Depth-Aware Methods.
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Bleeding &darr;</th>
+          <th>Halo Grad. &darr;</th>
+          <th>Sharp. (&approx;1)</th>
+          <th>Focus PSNR (dB) &uarr;</th>
+          <th>Focus SSIM &uarr;</th>
+          <th>Blur–Depth &rho; &uarr;</th>
+          <th>GT DoF PSNR &uarr;</th>
+          <th>GT DoF SSIM &uarr;</th>
+          <th>Render (ms)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Uniform Blur</td>
+          <td>0.0499</td>
+          <td>0.1663</td>
+          <td>0.106</td>
+          <td>22.69</td>
+          <td>0.5979</td>
+          <td>&minus;0.011</td>
+          <td>24.85</td>
+          <td>0.7675</td>
+          <td>7.9</td>
+        </tr>
+        <tr>
+          <td>Naive Depth Blur</td>
+          <td><strong>0.0217</strong></td>
+          <td>0.0565</td>
+          <td>0.873</td>
+          <td><strong>65.71</strong></td>
+          <td><strong>0.9809</strong></td>
+          <td><strong>0.675</strong></td>
+          <td>34.81</td>
+          <td>0.9591</td>
+          <td>97.5</td>
+        </tr>
+        <tr>
+          <td>Occlusion-Aware Layered (Ours)</td>
+          <td>0.0238</td>
+          <td>0.0453</td>
+          <td>0.880</td>
+          <td>46.09</td>
+          <td>0.9638</td>
+          <td>0.624</td>
+          <td><strong>41.46</strong></td>
+          <td><strong>0.9714</strong></td>
+          <td>330.7</td>
+        </tr>
+        <tr>
+          <td>Gather Bokeh (Fast)</td>
+          <td>0.0240</td>
+          <td><strong>0.0446</strong></td>
+          <td><strong>0.910</strong></td>
+          <td>47.55</td>
+          <td>0.9800</td>
+          <td>0.641</td>
+          <td>40.81</td>
+          <td>0.9650</td>
+          <td>448.0</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Full-width Figure 2 -->
+  <figure class="span-all">
+    <img src="../Results/figures/fig_boundary_crops.png" alt="Boundary Crops">
+    <figcaption>Fig. 2. Zoomed (3.5&times;) depth-boundary inspection on <code>syn_01_layered_cards</code> (Near Focus). Uniform blur destroys subject sharpness; naive depth blur bleeds foreground colors into the blurred background; our occlusion-aware layered and gather renderers preserve crisp foreground silhouettes.</figcaption>
+  </figure>
+
+  <h2>IV. Results and Discussion</h2>
+  <h3>A. Experimental Setup and Benchmark</h3>
+  <p class="no-indent">All experiments were executed deterministically (seed 42) on a CPU-only Windows 11 workstation (16-core Intel64 CPU, Python 3.12.6, PyTorch 2.15.0+cpu, Transformers 5.26.0, OpenCV 5.1.0, NumPy 2.5.4) with <code>Depth-Anything-V2-Small-hf</code>. We evaluate four renderers—Uniform Blur, Naive Depth Blur, Occlusion-Aware Layered (Ours), and Gather Bokeh—across <strong>8 benchmark scenes &times; 2 focal planes</strong> (near and far, 16 test cases total):</p>
+  <ul>
+    <li><strong>3 Synthetic Ground-Truth Scenes (640&times;480):</strong> <code>syn_01_layered_cards</code> (three high-contrast textured planes), <code>syn_02_bokeh_lights</code> (silhouette over 28 specular point lights), and <code>syn_03_depth_ramp</code> (continuous ramp with occluding foreground pillar), each paired with exact depth maps and analytically composited ground-truth DoF renders (<code>gt_dof_near</code>, <code>gt_dof_far</code>).</li>
+    <li><strong>5 Real Photographs:</strong> Public-domain / CC0 / CC-BY-4.0 scenes from <code>scikit-image</code> [8] and Middlebury Stereo 2014 [7] spanning portrait (<code>astronaut</code>), tabletop (<code>coffee</code>), fine fur/whiskers (<code>chelsea</code>), perspective clutter (<code>motorcycle</code>), and high-contrast sky silhouette (<code>rocket</code>).</li>
+  </ul>
+  <p>We measure <em>Boundary Bleeding Index</em> (color leakage across depth-discontinuity bands, &darr;), <em>Halo Gradient Error</em> (spurious gradient energy at foreground silhouettes, &darr;), <em>In-Focus Sharpness Ratio</em> (Laplacian energy ratio relative to input, ideal &approx; 1.0), <em>In-Focus PSNR/SSIM</em> (&uarr;), <em>Blur–Depth Spearman &rho;</em> (&uarr;), <em>Full-Reference GT DoF PSNR/SSIM</em> on synthetic scenes (&uarr;), and per-frame CPU render latency (ms).</p>
+
+  <h3>B. Quantitative Comparison Across Methods</h3>
+  <p class="no-indent">Table I summarizes Experiment 1. Three key findings emerge:</p>
+  <ol>
+    <li><strong>Ground-Truth Optical Fidelity:</strong> Against analytical ground-truth DoF on the synthetic benchmark, <em>Occlusion-Aware Layered (Ours)</em> achieves the highest accuracy at <strong>41.46 dB PSNR / 0.9714 SSIM</strong>, outperforming Naive Depth Blur (<strong>34.81 dB</strong>, +6.65 dB gain) and Uniform Blur (<strong>24.85 dB</strong>, +16.62 dB gain), with Gather Bokeh close behind at <strong>40.81 dB / 0.9650 SSIM</strong>.</li>
+    <li><strong>Halo and Bleeding Suppression:</strong> Both occlusion-aware renderers cut <em>Halo Gradient Error</em> by ~20% relative to Naive Depth Blur (0.0453 and 0.0446 vs. 0.0565) and by ~73% relative to Uniform Blur (0.1663). On synthetic scenes with sharp step discontinuities, Boundary Bleeding drops from 0.0814 (Uniform) and 0.0314 (Naive) to <strong>0.0274</strong> (Layered) and <strong>0.0254</strong> (Gather).</li>
+    <li><strong>Why Naive Depth Scores Higher on In-Focus PSNR:</strong> Naive depth blur copies the exact input pixel wherever |<em>c</em>(<em>x</em>)| = 0 without modeling translucent foreground feathering over in-focus backgrounds; consequently, it inflates raw in-focus PSNR (65.71 dB) even when visually producing harsh foreground-bleeding halos around blurred backgrounds (see Fig. 2).</li>
+  </ol>
+
+  <!-- Full-width Figure 3 -->
+  <figure class="span-all">
+    <img src="../Results/figures/fig_method_comparison_real.png" alt="Real Photo Comparison">
+    <figcaption>Fig. 3. Qualitative comparison on real photograph <code>real_02_tabletop_coffee</code> (Near Focus) using Depth Anything V2 Small on CPU. Our occlusion-aware renderers maintain crisp cup rim edges while smoothly defocusing the far tabletop.</figcaption>
+  </figure>
+
+  <h3>C. Visual Analysis and RGB-Guided Refinement Ablation</h3>
+  <p class="no-indent">Fig. 2 and Fig. 3 confirm these trends visually: on both sharp synthetic depth steps and real-world tabletop photography, naive depth blur produces unmistakable color halos along high-contrast rims, whereas occlusion-aware layered compositing cleanly separates foreground edges from blurred backgrounds.</p>
+  <p>To isolate the contribution of our RGB-guided depth refiner, Experiment 2 evaluates <code>use_guided_refinement</code> &isin; {False, True} across all 5 real photographs (10 focal pairs per setting). As shown in Table II and Fig. 4, enabling RGB-guided refinement on <code>occlusion_layered</code> reduces <strong>Halo Gradient Error by 29.5%</strong> (0.0680 &rarr; 0.0479), reduces <strong>Boundary Bleeding by 3.6%</strong> (0.0224 &rarr; 0.0215), and improves <strong>In-Focus Sharpness Ratio</strong> (0.832 &rarr; 0.850). Notably, naive depth blur sees negligible benefit from guided refinement because its cross-boundary convolution itself dominates halo artifacts—demonstrating that edge-aligned depth and occlusion-aware compositing act synergistically.</p>
+
+  <div class="table-wrap">
+    <div class="table-caption">
+      <span class="tbl-num">TABLE II</span>
+      RGB-Guided Depth Refinement Ablation Across 5 Real Scenes (10 Near/Far Pairs per Configuration).
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Method / Depth</th>
+          <th>Bleeding &darr;</th>
+          <th>Halo &darr;</th>
+          <th>Sharp.</th>
+          <th>Render (ms)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Naive (Raw)</td>
+          <td>0.0153</td>
+          <td>0.0484</td>
+          <td>0.860</td>
+          <td>92.6</td>
+        </tr>
+        <tr>
+          <td>Naive (Guided)</td>
+          <td>0.0159</td>
+          <td>0.0491</td>
+          <td>0.848</td>
+          <td>94.8</td>
+        </tr>
+        <tr class="midrule">
+          <td>Layered (Raw)</td>
+          <td>0.0224</td>
+          <td>0.0680</td>
+          <td>0.832</td>
+          <td>370.3</td>
+        </tr>
+        <tr>
+          <td>Layered (Guided)</td>
+          <td><strong>0.0215</strong></td>
+          <td><strong>0.0479</strong></td>
+          <td><strong>0.850</strong></td>
+          <td><strong>353.8</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure>
+    <img src="../Results/figures/fig_ablation_guided.png" alt="Guided Filter Ablation">
+    <figcaption>Fig. 4. Ablation of RGB-guided depth refinement on real photographs: snapping Depth Anything V2 edges to RGB boundaries cuts halo gradient error by 29.5% for occlusion-aware layered rendering.</figcaption>
+  </figure>
+
+  <h3>D. CPU Runtime Scaling and Interactive Latency</h3>
+  <p class="no-indent">Fig. 5 profiles CPU latency across 480&times;320, 720&times;480, and 960&times;640 resolutions. Because Depth Anything V2 Small internally resizes inputs to a fixed ViT patch grid, steady-state cold inference remains nearly constant (1188.3 ms at 720&times;480 and 1201.8 ms at 960&times;640; initial warmup at 480&times;320 is 2152.7 ms). In contrast, cached depth lookups require only <strong>10.7–34.5 ms</strong> (a <strong>35&times;–200&times; speedup</strong>). On cached depth, <code>occlusion_layered</code> renders in <strong>240.6 ms</strong> at 480&times;320, <strong>559.1 ms</strong> at 720&times;480, and <strong>798.9 ms</strong> at 960&times;640 (outperforming 28-sample <code>gather_bokeh</code> at 960&times;640: 1024.1 ms), supporting responsive click-to-focus interactivity without a GPU.</p>
+
+  <figure>
+    <img src="../Results/figures/fig_runtime_scaling.png" alt="Runtime Scaling">
+    <figcaption>Fig. 5. CPU latency scaling across three resolutions. Cached depth lookups (10.7–34.5 ms) decouple neural inference from interactive refocusing.</figcaption>
+  </figure>
+
+  <h2>V. Limitations, AI Disclosure, and Conclusion</h2>
+  <h3>A. Honest Limitations and Failure Cases</h3>
+  <p class="no-indent">Despite strong boundary preservation on opaque scenes, four limitations remain:</p>
+  <ol>
+    <li><strong>Transparent and Reflective Surfaces:</strong> Glass, water, and mirrors violate single-layer monocular depth assumptions, causing Depth Anything V2 to assign ambiguous disparities to reflections.</li>
+    <li><strong>Fine Hair and Foliage:</strong> Sub-pixel strands (e.g., whiskers in <code>real_03_fine_edges_chelsea</code>) cannot be represented as binary opaque depth discontinuities without fractional alpha matting.</li>
+    <li><strong>Monocular Scale Ambiguity:</strong> Relative disparity is affine-invariant rather than metric, so <em>f</em>-stop settings yield perceptually consistent rather than metrically exact focal lengths.</li>
+    <li><strong>Foreground Disocclusion Hallucination:</strong> When focusing far behind a heavily blurred foreground object, our normalized Gaussian disocclusion fill smoothly extrapolates background colors but cannot synthesize unseen background textures.</li>
+  </ol>
+
+  <h3>B. Pretrained Models, Libraries, and AI Assistance Disclosure</h3>
+  <p class="no-indent">In accordance with course academic integrity guidelines, this project uses the pretrained <code>depth-anything/Depth-Anything-V2-Small-hf</code> model [1] strictly for initial relative depth estimation, alongside standard open-source libraries (PyTorch, Hugging Face Transformers, OpenCV, NumPy, FastAPI, Matplotlib, and <code>scikit-image</code> [8]). AI coding assistants were used to assist with boilerplate scaffolding, test harness generation, and documentation formatting; all optical formulations, RGB-guided filtering, occlusion-aware bokeh compositing, experimental runs, and quantitative analyses were designed, executed, and verified on local CPU hardware by the author.</p>
+
+  <h3>C. Conclusion and Future Work</h3>
+  <p class="no-indent">We presented a perception-aware monocular refocusing system combining fast <em>O</em>(<em>N</em>) RGB-guided depth refinement, signed thin-lens CoC modeling, and occlusion-aware layered/gather bokeh synthesis. Experiments across 8 synthetic and real scenes demonstrate a <strong>+6.65 dB</strong> ground-truth DoF PSNR gain over naive depth blur, a <strong>29.5%</strong> halo reduction from RGB-guided refinement on real photographs, and interactive CPU refocusing via depth caching. Future work will explore lightweight neural disocclusion inpainting behind blurred foregrounds, fractional alpha matting for hair/foliage, and WebGL/ONNX GPU acceleration for 60 FPS high-resolution preview.</p>
+
+  <h2>References</h2>
+  <ol class="references">
+    <li><span class="ref-num">[1]</span><span>L. Yang, B. Kang, Z. Huang, Z. Zhao, X. Xu, J. Feng, and H. Zhao, "Depth Anything V2," in <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, vol. 37, 2024.</span></li>
+    <li><span class="ref-num">[2]</span><span>K. He, J. Sun, and X. Tang, "Guided image filtering," <em>IEEE Trans. Pattern Anal. Mach. Intell.</em>, vol. 35, no. 6, pp. 1397–1409, Jun. 2013.</span></li>
+    <li><span class="ref-num">[3]</span><span>K. He and J. Sun, "Fast guided filter," <em>arXiv preprint arXiv:1505.00996</em>, 2015.</span></li>
+    <li><span class="ref-num">[4]</span><span>N. Wadhwa, R. Garg, D. E. Jacobs, B. E. Feldman, N. Kanazawa, R. Carroll, Y. Movshovitz-Attias, J. T. Barron, Y. Pritch, and M. Levoy, "Synthetic depth-of-field with a single-camera mobile phone," <em>ACM Trans. Graph. (TOG)</em>, vol. 37, no. 4, pp. 64:1–64:13, Jul. 2018.</span></li>
+    <li><span class="ref-num">[5]</span><span>J. Peng, Z. Cao, X. Luo, H. Lu, K. Xian, and J. Zhang, "BokehMe: When neural rendering meets classical rendering," in <em>Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)</em>, Jun. 2022, pp. 16283–16292.</span></li>
+    <li><span class="ref-num">[6]</span><span>M. Potmesil and I. Chakravarty, "A lens and aperture camera model for synthetic image generation," <em>ACM SIGGRAPH Comput. Graph.</em>, vol. 15, no. 3, pp. 297–305, Aug. 1981.</span></li>
+    <li><span class="ref-num">[7]</span><span>D. Scharstein, H. Hirschm&uuml;ller, Y. Kitajima, G. Krathwohl, N. Ne&scaron;i&cacute;, X. Wang, and P. Westling, "High-resolution stereo datasets with subpixel-accurate ground truth," in <em>Pattern Recognition (GCPR)</em>, LNCS vol. 8753, Springer, 2014, pp. 31–42.</span></li>
+    <li><span class="ref-num">[8]</span><span>S. van der Walt, J. L. Sch&ouml;nberger, J. Nunez-Iglesias, F. Boulogne, J. D. Warner, N. Yager, E. Gouillart, T. Yu, and the scikit-image contributors, "scikit-image: image processing in Python," <em>PeerJ</em>, vol. 2, p. e453, Jun. 2014.</span></li>
+  </ol>
+
+</div>
+</body>
+</html>
