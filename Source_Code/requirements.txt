@@ -1,0 +1,23 @@
+# Core numerical & image processing
+numpy>=1.26.0,<3.0.0
+scipy>=1.12.0
+opencv-python>=4.9.0
+Pillow>=10.2.0
+scikit-image>=0.22.0
+
+# AI Depth Estimation (Depth Anything V2) — CPU-only PyTorch recommended
+# Install CPU-only PyTorch first to avoid unnecessary CUDA binaries:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+torch>=2.2.0
+torchvision>=0.17.0
+transformers>=4.44.0
+
+# Interactive Refocusing Web Studio (FastAPI + HTML5 Canvas)
+fastapi>=0.111.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+
+# Evaluation Visualization & Testing
+matplotlib>=3.8.0
+pytest>=8.0.0
+httpx>=0.27.0

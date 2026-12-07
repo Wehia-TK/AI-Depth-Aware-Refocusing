@@ -1,0 +1,26 @@
+{
+  "scene_id": "syn_01_layered_cards",
+  "description": "Three crisp textured depth planes (near=0.92, mid=0.52, far=0.12) with high-frequency stripes, checkerboards, and strong color contrast across boundaries.",
+  "width": 640,
+  "height": 480,
+  "seed": 42,
+  "near_focus_depth": 0.92,
+  "mid_focus_depth": 0.52,
+  "far_focus_depth": 0.12,
+  "max_blur_radius": 20.0,
+  "aperture": 1.0,
+  "focal_range": 0.05,
+  "bokeh_shape": "disk",
+  "depth_planes": [
+    0.12,
+    0.52,
+    0.92
+  ],
+  "files": {
+    "image": "image.png",
+    "gt_depth": "gt_depth.npy",
+    "gt_depth_vis": "gt_depth_vis.png",
+    "gt_dof_near": "gt_dof_near.png",
+    "gt_dof_far": "gt_dof_far.png"
+  }
+}

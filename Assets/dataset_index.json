@@ -1,0 +1,202 @@
+{
+  "schema_version": "1.0",
+  "generated_by": "TKT-05",
+  "counts": {
+    "synthetic": 3,
+    "real": 5,
+    "total": 8
+  },
+  "scenes": [
+    {
+      "scene_id": "syn_01_layered_cards",
+      "category": "synthetic",
+      "description": "Three crisp textured depth planes (near=0.92, mid=0.52, far=0.12) with high-frequency stripes, checkerboards, and strong color contrast across boundaries.",
+      "image_path": "Assets/synthetic/syn_01_layered_cards/image.png",
+      "gt_depth_path": "Assets/synthetic/syn_01_layered_cards/gt_depth.npy",
+      "gt_depth_vis_path": "Assets/synthetic/syn_01_layered_cards/gt_depth_vis.png",
+      "gt_dof_near_path": "Assets/synthetic/syn_01_layered_cards/gt_dof_near.png",
+      "gt_dof_far_path": "Assets/synthetic/syn_01_layered_cards/gt_dof_far.png",
+      "metadata_path": "Assets/synthetic/syn_01_layered_cards/metadata.json",
+      "resolution": [
+        640,
+        480
+      ],
+      "focus_presets": {
+        "near": 0.92,
+        "mid": 0.52,
+        "far": 0.12
+      },
+      "reference_optics": {
+        "max_blur_radius": 20.0,
+        "aperture": 1.0,
+        "focal_range": 0.05,
+        "bokeh_shape": "disk"
+      },
+      "license": "CC0-1.0 (Generated)"
+    },
+    {
+      "scene_id": "syn_02_bokeh_lights",
+      "category": "synthetic",
+      "description": "Dark foreground architectural silhouette (d=0.88) over a twilight night background (d=0.10) with 28 bright circular point-light specular highlights.",
+      "image_path": "Assets/synthetic/syn_02_bokeh_lights/image.png",
+      "gt_depth_path": "Assets/synthetic/syn_02_bokeh_lights/gt_depth.npy",
+      "gt_depth_vis_path": "Assets/synthetic/syn_02_bokeh_lights/gt_depth_vis.png",
+      "gt_dof_near_path": "Assets/synthetic/syn_02_bokeh_lights/gt_dof_near.png",
+      "gt_dof_far_path": "Assets/synthetic/syn_02_bokeh_lights/gt_dof_far.png",
+      "metadata_path": "Assets/synthetic/syn_02_bokeh_lights/metadata.json",
+      "resolution": [
+        640,
+        480
+      ],
+      "focus_presets": {
+        "near": 0.88,
+        "mid": 0.48,
+        "far": 0.1
+      },
+      "reference_optics": {
+        "max_blur_radius": 22.0,
+        "aperture": 1.0,
+        "focal_range": 0.05,
+        "bokeh_shape": "disk"
+      },
+      "license": "CC0-1.0 (Generated)"
+    },
+    {
+      "scene_id": "syn_03_depth_ramp",
+      "category": "synthetic",
+      "description": "Continuous horizontal depth ramp (d from 0.05 to 0.95) with vertical texture markers and an overlapping sharp foreground terracotta pillar (d=0.90).",
+      "image_path": "Assets/synthetic/syn_03_depth_ramp/image.png",
+      "gt_depth_path": "Assets/synthetic/syn_03_depth_ramp/gt_depth.npy",
+      "gt_depth_vis_path": "Assets/synthetic/syn_03_depth_ramp/gt_depth_vis.png",
+      "gt_dof_near_path": "Assets/synthetic/syn_03_depth_ramp/gt_dof_near.png",
+      "gt_dof_far_path": "Assets/synthetic/syn_03_depth_ramp/gt_dof_far.png",
+      "metadata_path": "Assets/synthetic/syn_03_depth_ramp/metadata.json",
+      "resolution": [
+        640,
+        480
+      ],
+      "focus_presets": {
+        "near": 0.9,
+        "mid": 0.5,
+        "far": 0.15
+      },
+      "reference_optics": {
+        "max_blur_radius": 20.0,
+        "aperture": 1.0,
+        "focal_range": 0.05,
+        "bokeh_shape": "disk"
+      },
+      "license": "CC0-1.0 (Generated)"
+    },
+    {
+      "scene_id": "real_01_portrait_astronaut",
+      "category": "real",
+      "challenge": "Portrait / foreground subject with clear background separation",
+      "description": "Portrait of NASA astronaut Eileen Collins in foreground against a recessed space-shuttle backdrop; tests foreground portrait isolation and halo suppression.",
+      "image_path": "Assets/real/real_01_portrait_astronaut.jpg",
+      "gt_depth_path": null,
+      "resolution": [
+        512,
+        512
+      ],
+      "file_size_bytes": 99308,
+      "focus_presets": {
+        "near": 0.85,
+        "mid": 0.5,
+        "far": 0.15
+      },
+      "author": "NASA (via scikit-image)",
+      "license": "Public Domain (NASA)",
+      "source_url": "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut",
+      "sha256": "011901a3f9084e22497e2b27642b44a39e8965c4c2febc5ddf2c3ccf298c8787"
+    },
+    {
+      "scene_id": "real_02_tabletop_coffee",
+      "category": "real",
+      "challenge": "Multi-depth tabletop / objects at near, mid, and far distances",
+      "description": "Close-up tabletop photograph of a coffee cup on a saucer with recessed table and background; tests multi-depth tabletop transitions and curved rim edges.",
+      "image_path": "Assets/real/real_02_tabletop_coffee.jpg",
+      "gt_depth_path": null,
+      "resolution": [
+        600,
+        400
+      ],
+      "file_size_bytes": 104711,
+      "focus_presets": {
+        "near": 0.88,
+        "mid": 0.52,
+        "far": 0.12
+      },
+      "author": "Rachel Michetti (via scikit-image)",
+      "license": "CC0 1.0 Universal (Public Domain)",
+      "source_url": "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee",
+      "sha256": "80e2b46bbd310f215a6381ceac2ef7a403c23874ec48b3637cd74177e31ed4ea"
+    },
+    {
+      "scene_id": "real_03_fine_edges_chelsea",
+      "category": "real",
+      "challenge": "Fine edges / fur and whiskers high-frequency silhouette",
+      "description": "Close-up cat portrait featuring delicate whiskers and fine fur edges against a softer background; stress-tests guided depth refinement on thin structures.",
+      "image_path": "Assets/real/real_03_fine_edges_chelsea.jpg",
+      "gt_depth_path": null,
+      "resolution": [
+        451,
+        300
+      ],
+      "file_size_bytes": 50163,
+      "focus_presets": {
+        "near": 0.86,
+        "mid": 0.5,
+        "far": 0.14
+      },
+      "author": "Stefan van der Walt (via scikit-image)",
+      "license": "CC0 1.0 Universal (Public Domain)",
+      "source_url": "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.chelsea",
+      "sha256": "e8605ae62ddd946bef56bba73435937edcab675f8ef20cdcee29fdbf2d94045f"
+    },
+    {
+      "scene_id": "real_04_perspective_motorcycle",
+      "category": "real",
+      "challenge": "Continuous perspective depth gradient & cluttered multi-object occlusions",
+      "description": "Middlebury 2014 indoor workshop motorcycle scene spanning near handlebars/wheel to mid-ground frame and far cluttered shelves; tests complex occlusion boundaries.",
+      "image_path": "Assets/real/real_04_perspective_motorcycle.jpg",
+      "gt_depth_path": null,
+      "resolution": [
+        741,
+        500
+      ],
+      "file_size_bytes": 169946,
+      "focus_presets": {
+        "near": 0.85,
+        "mid": 0.48,
+        "far": 0.12
+      },
+      "author": "Daniel Scharstein et al., Middlebury Stereo 2014 (via scikit-image)",
+      "license": "CC-BY-4.0",
+      "source_url": "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.stereo_motorcycle",
+      "sha256": "756f5fd6423e187549704729857b05c9c22d23ecd13c0582547fe146822d73ab"
+    },
+    {
+      "scene_id": "real_05_silhouette_rocket",
+      "category": "real",
+      "challenge": "High-contrast architectural / outdoor silhouette against sky",
+      "description": "Outdoor rocket launch photograph with sharp structural silhouette, bright exhaust plume highlights, and distant sky; tests high-contrast edges and specular bokeh.",
+      "image_path": "Assets/real/real_05_silhouette_rocket.jpg",
+      "gt_depth_path": null,
+      "resolution": [
+        640,
+        427
+      ],
+      "file_size_bytes": 73986,
+      "focus_presets": {
+        "near": 0.82,
+        "mid": 0.48,
+        "far": 0.1
+      },
+      "author": "NASA (via scikit-image)",
+      "license": "Public Domain (NASA)",
+      "source_url": "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.rocket",
+      "sha256": "2d3d62a61bf417fd93253df812c357b86fdfcd50d74b4280ae252455fe7064db"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "scene_id": "syn_03_depth_ramp",
+  "description": "Continuous horizontal depth ramp (d from 0.05 to 0.95) with vertical texture markers and an overlapping sharp foreground terracotta pillar (d=0.90).",
+  "width": 640,
+  "height": 480,
+  "seed": 42,
+  "near_focus_depth": 0.9,
+  "mid_focus_depth": 0.5,
+  "far_focus_depth": 0.15,
+  "max_blur_radius": 20.0,
+  "aperture": 1.0,
+  "focal_range": 0.05,
+  "bokeh_shape": "disk",
+  "depth_range": [
+    0.05,
+    0.95
+  ],
+  "foreground_pillar_depth": 0.9,
+  "files": {
+    "image": "image.png",
+    "gt_depth": "gt_depth.npy",
+    "gt_depth_vis": "gt_depth_vis.png",
+    "gt_dof_near": "gt_dof_near.png",
+    "gt_dof_far": "gt_dof_far.png"
+  }
+}
