@@ -172,3 +172,52 @@ def test_subject_hole_punch_blurs_background_through_enclosed_gap(
     assert float(np.mean(alpha[60:68, 76:84])) < 0.10, "Background gap inside polygon was not punched out"
     assert float(np.mean(alpha[36:46, 56:104])) > 0.90, "Subject body outside gap lost lock"
 
+
+def test_select_subject_picks_cup_over_full_frame_dining_table() -> None:
+    """Clicking a cup on a dining table must lock `cup`, never the 95%-frame `dining table`."""
+    h, w = 100, 120
+    depth = np.full((h, w), 0.35, dtype=np.float32)
+    mask_table = np.ones((h, w), dtype=np.float32) * 0.95
+    mask_cup = np.zeros((h, w), dtype=np.float32)
+    mask_cup[30:70, 40:80] = 0.98
+    depth[30:70, 40:80] = 0.90
+
+    seg = SubjectSegmentationResult(
+        instances=[
+            SubjectInstance("dining table", 0.97, mask_table, (0, 0, 120, 100)),
+            SubjectInstance("cup", 0.99, mask_cup, (40, 30, 80, 70)),
+        ],
+        model_name="mock",
+        inference_ms=0.1,
+    )
+    picked = select_subject_at_point(seg, x=60, y=50, depth_map=depth)
+    assert picked is not None
+    _, label = picked
+    assert label == "cup"
+
+    # Clicking the empty table background should not lock a 95%-frame dining table
+    assert select_subject_at_point(seg, x=10, y=10, depth_map=depth) is None
+
+
+def test_refine_subject_matte_excludes_closer_foreground_occluder_with_anchor_depth() -> None:
+    """A closer foreground railing crossing in front of a background person must be punched out."""
+    h, w = 128, 128
+    rgb = np.full((h, w, 3), 0.75, dtype=np.float32)
+    depth = np.full((h, w), 0.20, dtype=np.float32)
+    # Closer white staircase rim across bottom half of the person's bounding box
+    rgb[76:108, 32:96] = np.array([0.92, 0.92, 0.90], dtype=np.float32)
+    depth[76:108, 32:96] = 0.65
+    # Background person head/torso in upper half
+    rgb[28:76, 40:88] = np.array([0.20, 0.22, 0.26], dtype=np.float32)
+    depth[28:76, 40:88] = 0.20
+
+    # Polluted raw mask covers both the background person AND the closer railing
+    raw_mask = np.zeros((h, w), dtype=np.float32)
+    raw_mask[28:108, 36:92] = 0.95
+
+    alpha = refine_subject_matte(rgb, raw_mask, depth_map=depth, anchor_depth=0.20, radius=4, eps=1e-4)
+    # Person head/torso stays locked while closer railing (d=0.65) is punched out
+    assert float(np.mean(alpha[36:68, 48:80])) > 0.85
+    assert float(np.mean(alpha[84:102, 48:80])) < 0.15
+
+

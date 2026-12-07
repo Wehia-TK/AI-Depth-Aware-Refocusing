@@ -63,6 +63,10 @@ _HELD_ACCESSORY_LABELS: frozenset[str] = frozenset(
 )
 
 
+# Background-surface COCO labels that should never swallow a whole scene as a foreground lock
+_SURFACE_BACKGROUND_LABELS: frozenset[str] = frozenset({"dining table", "bed", "couch"})
+
+
 @dataclass(frozen=True)
 class SubjectInstance:
     """Single detected object instance with a soft probability mask in [0, 1]."""
@@ -270,8 +274,15 @@ def select_subject_at_point(
     x0 = max(0, cx - search_radius)
     x1 = min(w, cx + search_radius + 1)
 
+    total_px = float(max(h * w, 1))
     candidates: list[tuple[SubjectInstance, float]] = []
     for inst in seg_result.instances:
+        area_frac = float(np.sum(inst.mask > 0.45)) / total_px
+        # Reject full-frame background surfaces (e.g., dining table covering 97% behind a cup)
+        if area_frac > 0.85:
+            continue
+        if inst.label in _SURFACE_BACKGROUND_LABELS and area_frac > 0.55:
+            continue
         direct_p = float(inst.mask[cy, cx])
         local_p = float(np.max(inst.mask[y0:y1, x0:x1]))
         if direct_p >= prob_threshold:
@@ -284,9 +295,14 @@ def select_subject_at_point(
 
     clicked_depth = sample_focus_depth(depth_map, cx, cy, patch_radius=3) if depth_map is not None else None
 
-    # Prefer person over a small held accessory if user clicked right on their phone/book
-    non_accessory = [(inst, p) for inst, p in candidates if inst.label not in _HELD_ACCESSORY_LABELS]
-    pool = non_accessory if non_accessory else candidates
+    # Only prefer a clicked `person` over a held accessory (e.g., phone/book in hand);
+    # do NOT let `dining table` or other objects suppress clicking a standalone `cup` or `bottle`.
+    person_candidates = [(inst, p) for inst, p in candidates if inst.label == "person"]
+    if person_candidates:
+        non_accessory = [(inst, p) for inst, p in candidates if inst.label not in _HELD_ACCESSORY_LABELS]
+        pool = non_accessory if non_accessory else candidates
+    else:
+        pool = candidates
 
     def _rank_key(item: tuple[SubjectInstance, float]) -> tuple[float, float, float]:
         inst, hit_p = item
@@ -344,6 +360,7 @@ def refine_subject_matte(
     raw_mask: FloatMap,
     depth_map: FloatMap | None = None,
     *,
+    anchor_depth: float | None = None,
     radius: int = 8,
     eps: float = 1e-4,
 ) -> FloatMap:
@@ -362,21 +379,29 @@ def refine_subject_matte(
     matted = GuidedDepthRefiner(subsample=1).refine(img, soft_seed, radius=radius, eps=eps)
     alpha = np.clip((matted - np.float32(0.26)) / np.float32(0.48), 0.0, 1.0).astype(np.float32)
 
-    # Depth-gated enclosed-gap hole punch:
-    # Even high-confidence Mask R-CNN / SAM polygons often fill background visible through
-    # handlebars, fork tubes, wheel spokes, arms, or legs. Use the subject's robust upper-core
-    # depth distribution to smoothly punch out pixels whose depth lies far behind (or far in
-    # front of) the subject, keeping the full subject span sharp while blurring background gaps.
+    # Depth-gated enclosed-gap & foreground-occluder hole punch:
+    # - Punches out distant background visible through handlebars, forks, spokes, arms, or legs.
+    # - Punches out closer foreground occluders (e.g., a curved staircase rim crossing in front
+    #   of a background person) when anchored to the clicked pixel's disparity.
     if depth_map is not None:
         d = validate_depth_map(depth_map, expected_hw=img.shape[:2])
         core = alpha >= 0.70
         if np.any(core):
             d_core = d[core]
             d_med = float(np.median(d_core))
-            upper_spread = max(0.0, float(np.percentile(d_core, 90)) - d_med)
-            margin = max(0.22, 2.5 * upper_spread)
-            d_floor = d_med - margin
-            d_ceil = d_med + margin
+            if anchor_depth is not None and abs(d_med - anchor_depth) > 0.08:
+                d_ref = float(anchor_depth)
+                margin_back = 0.20
+                margin_front = 0.16
+            else:
+                d_ref = float(anchor_depth) if anchor_depth is not None else d_med
+                upper_spread = max(0.0, float(np.percentile(d_core, 80)) - d_ref)
+                margin = min(0.28, max(0.20, 2.2 * upper_spread))
+                margin_back = margin
+                margin_front = min(0.24, margin) if anchor_depth is not None else margin
+
+            d_floor = d_ref - margin_back
+            d_ceil = d_ref + margin_front
             transition = 0.08
             keep_back = np.clip(
                 (d - np.float32(d_floor - transition)) / np.float32(transition), 0.0, 1.0
@@ -577,8 +602,16 @@ class SlimSAMRefiner:
                 sam_prob = np.where(stray_bg, np.float32(0.0), sam_prob).astype(np.float32)
 
         # Fuse crisp SlimSAM silhouette with Mask R-CNN whole-object prior, then RGB-guided finish
+        clicked_d = sample_focus_depth(depth_map, cx, cy, patch_radius=3) if depth_map is not None else None
         fused = np.clip(0.75 * sam_prob + 0.35 * raw_m, 0.0, 1.0).astype(np.float32)
-        return refine_subject_matte(img, fused, depth_map=depth_map, radius=5, eps=1e-4)
+        return refine_subject_matte(
+            img,
+            fused,
+            depth_map=depth_map,
+            anchor_depth=clicked_d,
+            radius=5,
+            eps=1e-4,
+        )
 
     def segment_at_point(
         self,
@@ -617,26 +650,47 @@ class SlimSAMRefiner:
         ious = out.iou_scores[0, 0].detach().cpu().numpy()
 
         clicked_d = sample_focus_depth(depth_map, cx, cy, patch_radius=3) if depth_map is not None else None
-        best_idx: int | None = None
-        best_iou = -1.0
+        # Prefer whole-object SAM proposals (meaningful area) over tiny 0.1% bolt/sliver subparts
+        valid_candidates: list[tuple[float, int, float]] = []
         for k in range(logits.shape[0]):
             cand_bin = logits[k] > 0.0
             area = float(np.mean(cand_bin))
-            if not (0.0004 <= area <= 0.55):
+            if not (0.0005 <= area <= 0.55):
                 continue
+            cand_iou = float(ious[k])
+            if cand_iou < 0.45:
+                continue
+            depth_err = 0.0
             if clicked_d is not None and depth_map is not None and np.any(cand_bin):
                 cand_d = float(np.median(depth_map[cand_bin]))
-                if abs(cand_d - clicked_d) > 0.18:
+                depth_err = abs(cand_d - clicked_d)
+                if depth_err > 0.16:
                     continue
-            if float(ious[k]) > best_iou:
-                best_iou = float(ious[k])
-                best_idx = k
+                # Never let a tiny edge speck shift focus depth away from the clicked pixel
+                if area < 0.004 and depth_err > 0.05:
+                    continue
+            # Bonus favors whole objects (~1%-15%) over microscopic 0.1% details
+            scale_bonus = 0.22 * min(1.0, area / 0.03)
+            score = cand_iou + scale_bonus - 0.5 * depth_err
+            valid_candidates.append((score, k, area))
 
-        if best_idx is None:
+        if not valid_candidates:
             return None
 
+        # If any candidate is >= 0.4% area, ignore tiny < 0.25% specks
+        substantial = [c for c in valid_candidates if c[2] >= 0.004]
+        chosen_pool = substantial if substantial else valid_candidates
+        _, best_idx, _ = max(chosen_pool, key=lambda c: c[0])
+
         sam_prob = (1.0 / (1.0 + np.exp(-np.clip(logits[best_idx], -10.0, 10.0)))).astype(np.float32)
-        alpha = refine_subject_matte(img, sam_prob, depth_map=depth_map, radius=4, eps=1e-4)
+        alpha = refine_subject_matte(
+            img,
+            sam_prob,
+            depth_map=depth_map,
+            anchor_depth=clicked_d,
+            radius=4,
+            eps=1e-4,
+        )
         return alpha, "object"
 
 
