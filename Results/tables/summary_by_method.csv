@@ -1,0 +1,5 @@
+method,display_name,use_guided_refinement,count,boundary_bleeding_index,boundary_bleeding_std,halo_gradient_error,halo_gradient_std,in_focus_sharpness_ratio,in_focus_psnr_db,in_focus_ssim,blur_depth_correlation,full_ref_psnr_db,full_ref_ssim,render_ms,depth_ms
+uniform,Uniform Blur,True,16,0.049876,0.045973,0.166283,0.142875,0.105625,22.6938,0.597940,-0.011092,24.8472,0.767507,7.948,0.842
+naive_depth,Naive Depth Blur,True,16,0.021727,0.016764,0.056525,0.065107,0.872708,65.7144,0.980893,0.675373,34.8096,0.959130,97.458,0.842
+occlusion_layered,Occlusion-Aware Layered (Ours),True,16,0.023752,0.019258,0.045319,0.045280,0.880223,46.0934,0.963819,0.623966,41.4641,0.971383,330.661,0.842
+gather_bokeh,Gather Bokeh (Fast),True,16,0.024025,0.018105,0.044609,0.048842,0.909506,47.5500,0.980048,0.640629,40.8073,0.965009,448.021,0.842
