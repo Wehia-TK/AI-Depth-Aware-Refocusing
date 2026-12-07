@@ -92,7 +92,7 @@ class RefocusRequest(BaseModel):
     focus_y: int | None = Field(default=None, ge=0)
     aperture: float = Field(1.0, ge=0.0, le=5.0)
     max_blur_radius: float = Field(24.0, ge=0.0, le=80.0)
-    focal_range: float = Field(0.07, ge=0.0, le=1.0)
+    focal_range: float = Field(0.025, ge=0.0, le=1.0)
     bokeh_shape: BokehShape = "disk"
     num_layers: int = Field(12, ge=2, le=32)
     highlight_boost: float = Field(0.0, ge=0.0, le=5.0)
@@ -116,7 +116,7 @@ class CompareRequest(BaseModel):
     focus_y: int | None = Field(default=None, ge=0)
     aperture: float = Field(1.0, ge=0.0, le=5.0)
     max_blur_radius: float = Field(24.0, ge=0.0, le=80.0)
-    focal_range: float = Field(0.07, ge=0.0, le=1.0)
+    focal_range: float = Field(0.025, ge=0.0, le=1.0)
     bokeh_shape: BokehShape = "disk"
     num_layers: int = Field(12, ge=2, le=32)
     highlight_boost: float = Field(0.0, ge=0.0, le=5.0)
@@ -246,10 +246,25 @@ def _extract_pipeline_info(pipeline: RefocusPipelineProtocol) -> tuple[str, str]
 
 
 def _create_default_pipeline() -> RefocusPipelineProtocol:
-    """Lazily import and construct the default RefocusPipeline on CPU."""
+    """Lazily import and construct the default RefocusPipeline on CPU (high-detail v2-base)."""
     from refocus.pipeline import RefocusPipeline
 
-    return RefocusPipeline(device=DEFAULT_DEVICE)
+    return RefocusPipeline(model_key="v2-base", device=DEFAULT_DEVICE)
+
+
+def _render_subject_mask_overlay(image_rgb: FloatImage, mask: np.ndarray) -> FloatImage:
+    """Create a clear cyan-highlighted silhouette preview over a dimmed original photo."""
+    img = validate_rgb_image(image_rgb)
+    alpha = np.clip(np.asarray(mask, dtype=np.float32), 0.0, 1.0)[..., None]
+    dimmed = img * 0.32
+    cyan = np.array([0.12, 0.78, 0.98], dtype=np.float32)
+    subject_tint = img * 0.72 + cyan * 0.28
+    vis = dimmed * (1.0 - alpha) + subject_tint * alpha
+    # Crisp bright outline around 0.5 contour
+    bin_u8 = (alpha[..., 0] >= 0.5).astype(np.uint8)
+    edge = cv2.morphologyEx(bin_u8, cv2.MORPH_GRADIENT, np.ones((3, 3), dtype=np.uint8)) > 0
+    vis[edge] = np.array([0.22, 0.85, 1.0], dtype=np.float32)
+    return np.ascontiguousarray(np.clip(vis, 0.0, 1.0), dtype=np.float32)
 
 
 def create_app(
@@ -463,6 +478,7 @@ def create_app(
                 params,
                 depth_result=session.depth_result,
                 segmentation_result=seg_result,  # type: ignore[call-arg]
+                cache_key=session.cache_key,
             )
         else:
             result = active_pipeline.refocus(
@@ -477,10 +493,17 @@ def create_app(
             metadata=result.metadata,
         )
         coc_vis = coc_to_colormap(result.coc_map, max(params.max_blur_radius, 1.0))
+        subj_mask = result.metadata.get("subject_mask")
+        subject_mask_b64 = (
+            encode_rgb_png_b64(_render_subject_mask_overlay(session.image_rgb, subj_mask))
+            if isinstance(subj_mask, np.ndarray)
+            else None
+        )
 
         return {
             "image_b64": encode_rgb_png_b64(result.image_rgb),
             "coc_b64": encode_rgb_png_b64(coc_vis),
+            "subject_mask_b64": subject_mask_b64,
             "resolved_focus_depth": round(float(resolved_depth), 4),
             "render_ms": round(float(result.render_ms), 2),
             "method": result.method,

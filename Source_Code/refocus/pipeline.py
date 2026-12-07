@@ -21,7 +21,7 @@ from refocus.interfaces import (
 from refocus.io_utils import validate_depth_map, validate_rgb_image
 from refocus.optics import (
     GuidedDepthRefiner,
-    MaskRCNNSubjectSegmenter,
+    HybridSubjectSegmenter,
     SubjectSegmentationResult,
     SubjectSegmenter,
     ThinLensCoCEngine,
@@ -75,9 +75,9 @@ class RefocusPipeline:
 
     @property
     def subject_segmenter(self) -> SubjectSegmenter:
-        """Lazily initialize the CPU instance segmenter only when Subject Lock is used."""
+        """Lazily initialize the hybrid Mask R-CNN + SlimSAM segmenter when Subject Lock is used."""
         if self._subject_segmenter is None:
-            self._subject_segmenter = MaskRCNNSubjectSegmenter(device=self.device)
+            self._subject_segmenter = HybridSubjectSegmenter(device=self.device)
         return self._subject_segmenter
 
     def segment_subjects(
@@ -171,34 +171,51 @@ class RefocusPipeline:
             effective_params = params
 
         locked_subject_label: str | None = None
+        locked_subject_alpha: FloatMap | None = None
         depth_for_render = active_depth
         coc_map: FloatMap | None = None
 
         if effective_params.subject_lock and effective_params.focus_point is not None:
-            seg = (
-                segmentation_result
-                if segmentation_result is not None
-                else self.segment_subjects(img, cache_key=cache_key)
-            )
             px, py = effective_params.focus_point
-            picked = select_subject_at_point(seg, px, py, depth_map=active_depth)
-            if picked is not None:
-                raw_mask, label = picked
-                alpha_subj = refine_subject_matte(
+            resolve_fn = getattr(self.subject_segmenter, "resolve_subject_mask", None)
+            if callable(resolve_fn):
+                resolved = resolve_fn(
                     img,
-                    raw_mask,
+                    px,
+                    py,
                     depth_map=active_depth,
-                    radius=effective_params.guided_radius,
-                    eps=min(effective_params.guided_eps, 1e-4),
+                    seg_result=segmentation_result,
+                    cache_key=cache_key,
+                    guided_radius=effective_params.guided_radius,
+                    guided_eps=min(effective_params.guided_eps, 1e-4),
                 )
+                if resolved is not None:
+                    locked_subject_alpha, locked_subject_label = resolved
+            else:
+                seg = (
+                    segmentation_result
+                    if segmentation_result is not None
+                    else self.segment_subjects(img, cache_key=cache_key)
+                )
+                picked = select_subject_at_point(seg, px, py, depth_map=active_depth)
+                if picked is not None:
+                    raw_mask, locked_subject_label = picked
+                    locked_subject_alpha = refine_subject_matte(
+                        img,
+                        raw_mask,
+                        depth_map=active_depth,
+                        radius=effective_params.guided_radius,
+                        eps=min(effective_params.guided_eps, 1e-4),
+                    )
+
+            if locked_subject_alpha is not None and locked_subject_label is not None:
                 depth_for_render, coc_map, d_subject = apply_subject_focus_lock(
                     active_depth,
-                    alpha_subj,
+                    locked_subject_alpha,
                     effective_params,
                     self.coc_engine,
                 )
                 effective_params = replace(effective_params, focus_depth=d_subject)
-                locked_subject_label = label
 
         if coc_map is None:
             coc_map = self.coc_engine.compute_coc(depth_for_render, effective_params)
@@ -214,6 +231,8 @@ class RefocusPipeline:
         metadata.setdefault("resolved_focus_depth", float(effective_params.focus_depth))
         metadata["subject_locked"] = locked_subject_label is not None
         metadata["locked_subject_label"] = locked_subject_label
+        if locked_subject_alpha is not None:
+            metadata["subject_mask"] = locked_subject_alpha
         return replace(result, metadata=metadata)
 
     def compare_methods(
