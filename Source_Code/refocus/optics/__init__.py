@@ -9,6 +9,16 @@ from refocus.optics.refinement import (
     GuidedDepthRefiner,
     detect_depth_discontinuities,
 )
+from refocus.optics.subject import (
+    MaskRCNNSubjectSegmenter,
+    MockSubjectSegmenter,
+    SubjectInstance,
+    SubjectSegmentationResult,
+    SubjectSegmenter,
+    apply_subject_focus_lock,
+    refine_subject_matte,
+    select_subject_at_point,
+)
 
 __all__ = [
     "GuidedDepthRefiner",
@@ -16,4 +26,12 @@ __all__ = [
     "sample_focus_depth",
     "f_stop_to_aperture",
     "detect_depth_discontinuities",
+    "MaskRCNNSubjectSegmenter",
+    "MockSubjectSegmenter",
+    "SubjectInstance",
+    "SubjectSegmentationResult",
+    "SubjectSegmenter",
+    "select_subject_at_point",
+    "refine_subject_matte",
+    "apply_subject_focus_lock",
 ]
