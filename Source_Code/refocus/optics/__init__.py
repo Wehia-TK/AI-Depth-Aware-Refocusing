@@ -10,8 +10,10 @@ from refocus.optics.refinement import (
     detect_depth_discontinuities,
 )
 from refocus.optics.subject import (
+    HybridSubjectSegmenter,
     MaskRCNNSubjectSegmenter,
     MockSubjectSegmenter,
+    SlimSAMRefiner,
     SubjectInstance,
     SubjectSegmentationResult,
     SubjectSegmenter,
@@ -26,8 +28,10 @@ __all__ = [
     "sample_focus_depth",
     "f_stop_to_aperture",
     "detect_depth_discontinuities",
+    "HybridSubjectSegmenter",
     "MaskRCNNSubjectSegmenter",
     "MockSubjectSegmenter",
+    "SlimSAMRefiner",
     "SubjectInstance",
     "SubjectSegmentationResult",
     "SubjectSegmenter",

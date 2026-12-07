@@ -47,9 +47,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--model",
-        default="v2-small",
+        default="v2-base",
         choices=sorted(SUPPORTED_DEPTH_MODELS.keys()),
-        help="Depth Anything V2 checkpoint key (default: v2-small)",
+        help="Depth Anything V2 checkpoint key (default: v2-base)",
     )
     parser.add_argument(
         "--device",

@@ -31,7 +31,7 @@
     fStop: 2.8,
     aperture: 1.0,
     maxBlurRadius: 24,
-    focalRange: 0.07,
+    focalRange: 0.025,
     highlightBoost: 0.4,
     bokehShape: "disk",
     method: "occlusion_layered",
@@ -58,6 +58,7 @@
       rawDepth: null,
       refinedDepth: null,
       coc: null,
+      subjectMask: null,
     },
     refocusedDataUrl: null,
     compareCache: null,
@@ -182,6 +183,7 @@
     if (state.viewMode === "maps") {
       if (state.activeMap === "raw") return state.images.rawDepth;
       if (state.activeMap === "coc") return state.images.coc || state.images.refinedDepth;
+      if (state.activeMap === "subject") return state.images.subjectMask || state.images.original;
       return state.images.refinedDepth;
     }
     return state.images.refocused || state.images.original;
@@ -528,6 +530,7 @@
     state.focusPoint = null;
     state.lockedSubject = null;
     state.images.uniform = null;
+    state.images.subjectMask = null;
     state.compareCache = null;
 
     if (payload.focus_presets) {
@@ -645,12 +648,15 @@
       state.lockedSubject = data.subject_locked ? data.locked_subject : null;
       state.refocusedDataUrl = data.image_b64;
 
-      const [refocusedImg, cocImg] = await Promise.all([
+      const loaders = [
         loadImageFromSrc(data.image_b64),
         loadImageFromSrc(data.coc_b64),
-      ]);
+        data.subject_mask_b64 ? loadImageFromSrc(data.subject_mask_b64) : Promise.resolve(null),
+      ];
+      const [refocusedImg, cocImg, subjectMaskImg] = await Promise.all(loaders);
       state.images.refocused = refocusedImg;
       state.images.coc = cocImg;
+      state.images.subjectMask = subjectMaskImg;
 
       el.telRenderMs.textContent = `${data.render_ms} ms`;
       syncSlidersFromState();
@@ -775,6 +781,10 @@
     if (state.activeMap === "coc") {
       el.legendLeft.textContent = "Far BG (-CoC)";
       el.legendRight.textContent = "Near FG (+CoC)";
+      el.legendBar.className = "legend-bar coc";
+    } else if (state.activeMap === "subject") {
+      el.legendLeft.textContent = "Background";
+      el.legendRight.textContent = "Locked Subject";
       el.legendBar.className = "legend-bar coc";
     } else {
       el.legendLeft.textContent = "Far (0.0)";

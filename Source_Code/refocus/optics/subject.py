@@ -412,3 +412,296 @@ def apply_subject_focus_lock(
         np.ascontiguousarray(coc_locked, dtype=np.float32),
         d_subject,
     )
+
+
+class SlimSAMRefiner:
+    """Open-vocabulary click/box-prompted SlimSAM silhouette refiner with embedding cache.
+
+    Encodes each image once on CPU and caches the image embedding tensor so
+    subsequent point/box mask decodes run in ~100 ms on CPU.
+    """
+
+    model_name: str = "Zigeng/SlimSAM-uniform-50"
+
+    def __init__(
+        self,
+        model_id: str = "Zigeng/SlimSAM-uniform-50",
+        device: str = DEFAULT_DEVICE,
+        max_cache_items: int = 8,
+    ) -> None:
+        self.model_id = str(model_id)
+        self.model_name = self.model_id
+        self.device = str(device)
+        self._max_cache_items = max(1, int(max_cache_items))
+        self._emb_cache: OrderedDict[str, tuple[object, object, object]] = OrderedDict()
+        self._processor = None
+        self._model = None
+
+    def _ensure_loaded(self) -> None:
+        if self._model is not None:
+            return
+        import torch
+        from transformers import SamModel, SamProcessor
+
+        self._processor = SamProcessor.from_pretrained(self.model_id)
+        model = SamModel.from_pretrained(self.model_id)
+        model.to(torch.device(self.device))
+        model.eval()
+        self._model = model
+
+    def _get_embeddings(
+        self,
+        image_rgb: FloatImage,
+        cache_key: str | None = None,
+    ) -> tuple[object, object, object, object]:
+        import torch
+        from PIL import Image
+
+        self._ensure_loaded()
+        assert self._processor is not None and self._model is not None
+
+        key = cache_key or _make_image_hash(image_rgb)
+        pil_img = Image.fromarray(np.round(image_rgb * 255.0).astype(np.uint8))
+
+        if key in self._emb_cache:
+            self._emb_cache.move_to_end(key)
+            emb, orig_sizes, reshaped_sizes = self._emb_cache[key]
+            return pil_img, emb, orig_sizes, reshaped_sizes
+
+        inputs = self._processor(pil_img, return_tensors="pt")
+        pixel_values = inputs["pixel_values"].to(self.device)
+        with torch.inference_mode():
+            emb = self._model.get_image_embeddings(pixel_values)
+        orig_sizes = inputs["original_sizes"]
+        reshaped_sizes = inputs["reshaped_input_sizes"]
+
+        self._emb_cache[key] = (emb, orig_sizes, reshaped_sizes)
+        while len(self._emb_cache) > self._max_cache_items:
+            self._emb_cache.popitem(last=False)
+        return pil_img, emb, orig_sizes, reshaped_sizes
+
+    def refine_box_and_point(
+        self,
+        image_rgb: FloatImage,
+        raw_mrcnn_mask: FloatMap,
+        x: int,
+        y: int,
+        depth_map: FloatMap | None = None,
+        *,
+        cache_key: str | None = None,
+    ) -> FloatMap:
+        """Refine a Mask R-CNN whole-object proposal to a crisp 256x256 SlimSAM silhouette."""
+        import torch
+
+        img = validate_rgb_image(image_rgb)
+        h, w = img.shape[:2]
+        raw_m = np.ascontiguousarray(np.clip(raw_mrcnn_mask, 0.0, 1.0), dtype=np.float32)
+
+        ys, xs = np.where(raw_m > 0.35)
+        if ys.size < 16:
+            return refine_subject_matte(img, raw_m, depth_map=depth_map, radius=6, eps=1e-4)
+
+        box = [float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())]
+        cx = int(np.clip(int(x), 0, w - 1))
+        cy = int(np.clip(int(y), 0, h - 1))
+
+        pil_img, emb, orig_sizes, reshaped_sizes = self._get_embeddings(img, cache_key=cache_key)
+        assert self._processor is not None and self._model is not None
+
+        inp = self._processor(
+            pil_img,
+            input_boxes=[[box]],
+            input_points=[[[cx, cy]]],
+            return_tensors="pt",
+        )
+        with torch.inference_mode():
+            out = self._model(
+                image_embeddings=emb,
+                input_boxes=inp["input_boxes"].to(self.device),
+                input_points=inp["input_points"].to(self.device),
+                multimask_output=True,
+            )
+
+        logits = self._processor.image_processor.post_process_masks(
+            out.pred_masks.cpu(),
+            orig_sizes,
+            reshaped_sizes,
+            binarize=False,
+        )[0][0].numpy()
+        ious = out.iou_scores[0, 0].detach().cpu().numpy()
+
+        # Pick the highest-IoU candidate that covers the Mask R-CNN core well
+        mrcnn_bin = raw_m > 0.5
+        best_idx = int(np.argmax(ious))
+        best_score = -1.0
+        for k in range(logits.shape[0]):
+            cand_bin = logits[k] > 0.0
+            inter = float(np.sum(cand_bin & mrcnn_bin))
+            union = max(float(np.sum(cand_bin | mrcnn_bin)), 1.0)
+            score = 0.5 * float(ious[k]) + 0.5 * (inter / union)
+            if score > best_score:
+                best_score = score
+                best_idx = k
+
+        sam_prob = (1.0 / (1.0 + np.exp(-np.clip(logits[best_idx], -10.0, 10.0)))).astype(np.float32)
+
+        # Depth-consistency guard: reject stray background pieces inside the rectangular box
+        # (e.g., a wooden bench rail above a motorcycle seat) where Mask R-CNN is absent AND
+        # depth disagrees significantly with the object's core depth range.
+        if depth_map is not None:
+            d = validate_depth_map(depth_map, expected_hw=(h, w))
+            core = raw_m >= 0.65
+            if np.any(core):
+                d_low = float(np.percentile(d[core], 10))
+                d_high = float(np.percentile(d[core], 95))
+                stray_bg = (raw_m < 0.35) & ((d < d_low - 0.16) | (d > d_high + 0.16))
+                sam_prob = np.where(stray_bg, np.float32(0.0), sam_prob).astype(np.float32)
+
+        # Fuse crisp SlimSAM silhouette with Mask R-CNN whole-object prior, then RGB-guided finish
+        fused = np.clip(0.75 * sam_prob + 0.35 * raw_m, 0.0, 1.0).astype(np.float32)
+        return refine_subject_matte(img, fused, depth_map=depth_map, radius=5, eps=1e-4)
+
+    def segment_at_point(
+        self,
+        image_rgb: FloatImage,
+        x: int,
+        y: int,
+        depth_map: FloatMap | None = None,
+        *,
+        cache_key: str | None = None,
+    ) -> tuple[FloatMap, str] | None:
+        """Open-vocabulary single-click object segmentation via SlimSAM."""
+        import torch
+
+        img = validate_rgb_image(image_rgb)
+        h, w = img.shape[:2]
+        cx = int(np.clip(int(x), 0, w - 1))
+        cy = int(np.clip(int(y), 0, h - 1))
+
+        pil_img, emb, orig_sizes, reshaped_sizes = self._get_embeddings(img, cache_key=cache_key)
+        assert self._processor is not None and self._model is not None
+
+        inp = self._processor(pil_img, input_points=[[[cx, cy]]], return_tensors="pt")
+        with torch.inference_mode():
+            out = self._model(
+                image_embeddings=emb,
+                input_points=inp["input_points"].to(self.device),
+                multimask_output=True,
+            )
+
+        logits = self._processor.image_processor.post_process_masks(
+            out.pred_masks.cpu(),
+            orig_sizes,
+            reshaped_sizes,
+            binarize=False,
+        )[0][0].numpy()
+        ious = out.iou_scores[0, 0].detach().cpu().numpy()
+
+        clicked_d = sample_focus_depth(depth_map, cx, cy, patch_radius=3) if depth_map is not None else None
+        best_idx: int | None = None
+        best_iou = -1.0
+        for k in range(logits.shape[0]):
+            cand_bin = logits[k] > 0.0
+            area = float(np.mean(cand_bin))
+            if not (0.0004 <= area <= 0.55):
+                continue
+            if clicked_d is not None and depth_map is not None and np.any(cand_bin):
+                cand_d = float(np.median(depth_map[cand_bin]))
+                if abs(cand_d - clicked_d) > 0.18:
+                    continue
+            if float(ious[k]) > best_iou:
+                best_iou = float(ious[k])
+                best_idx = k
+
+        if best_idx is None:
+            return None
+
+        sam_prob = (1.0 / (1.0 + np.exp(-np.clip(logits[best_idx], -10.0, 10.0)))).astype(np.float32)
+        alpha = refine_subject_matte(img, sam_prob, depth_map=depth_map, radius=4, eps=1e-4)
+        return alpha, "object"
+
+
+class HybridSubjectSegmenter:
+    """Two-stage AI Subject Lock: Mask R-CNN whole-object priors + SlimSAM pixel-crisp masks.
+
+    - Clicking a known semantic object (person, motorcycle, cat, chair, etc.): Mask R-CNN
+      identifies the entire multi-part subject (including held phones/books) and SlimSAM
+      refines its bounding box + click point to a crisp silhouette with depth-consistency gating.
+    - Clicking any non-COCO object (bucket, cardboard box, bench, mug, lamp, etc.): SlimSAM
+      segments the exact clicked object open-vocabulary.
+    """
+
+    model_name: str = "hybrid/maskrcnn+slimsam"
+
+    def __init__(
+        self,
+        device: str = DEFAULT_DEVICE,
+        score_threshold: float = 0.45,
+        use_sam: bool = True,
+    ) -> None:
+        self.device = str(device)
+        self.mrcnn = MaskRCNNSubjectSegmenter(score_threshold=score_threshold, device=device)
+        self.sam = SlimSAMRefiner(device=device) if use_sam else None
+
+    def segment(
+        self,
+        image_rgb: FloatImage,
+        *,
+        cache_key: str | None = None,
+    ) -> SubjectSegmentationResult:
+        return self.mrcnn.segment(image_rgb, cache_key=cache_key)
+
+    def resolve_subject_mask(
+        self,
+        image_rgb: FloatImage,
+        x: int,
+        y: int,
+        depth_map: FloatMap | None = None,
+        *,
+        seg_result: SubjectSegmentationResult | None = None,
+        cache_key: str | None = None,
+        guided_radius: int = 8,
+        guided_eps: float = 1e-4,
+    ) -> tuple[FloatMap, str] | None:
+        """Resolve a pixel-accurate subject alpha matte at clicked pixel `(x, y)`."""
+        seg = seg_result if seg_result is not None else self.segment(image_rgb, cache_key=cache_key)
+        picked = select_subject_at_point(seg, x, y, depth_map=depth_map)
+
+        if picked is not None:
+            raw_mask, label = picked
+            if self.sam is not None:
+                try:
+                    alpha = self.sam.refine_box_and_point(
+                        image_rgb,
+                        raw_mask,
+                        x,
+                        y,
+                        depth_map=depth_map,
+                        cache_key=cache_key,
+                    )
+                    return alpha, label
+                except Exception:
+                    pass
+            alpha = refine_subject_matte(
+                image_rgb,
+                raw_mask,
+                depth_map=depth_map,
+                radius=guided_radius,
+                eps=min(guided_eps, 1e-4),
+            )
+            return alpha, label
+
+        if self.sam is not None:
+            try:
+                return self.sam.segment_at_point(
+                    image_rgb,
+                    x,
+                    y,
+                    depth_map=depth_map,
+                    cache_key=cache_key,
+                )
+            except Exception:
+                return None
+
+        return None
+
