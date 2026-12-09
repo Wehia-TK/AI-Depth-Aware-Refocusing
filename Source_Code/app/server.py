@@ -29,6 +29,7 @@ from refocus.config import (
     DEFAULT_DEVICE,
     DEFAULT_MAX_IMAGE_SIDE,
     RENDERER_METHODS,
+    SUPPORTED_DEPTH_MODELS,
 )
 from refocus.interfaces import RefocusPipelineProtocol
 from refocus.io_utils import (
@@ -81,6 +82,13 @@ class SampleSessionRequest(BaseModel):
     """Request body for loading a sample scene into a new session."""
 
     sample_id: str = Field(..., min_length=1)
+
+
+class SwitchModelRequest(BaseModel):
+    """Request body for switching the active Depth Anything V2 model checkpoint."""
+
+    model_key: str = Field(..., min_length=1)
+    session_id: str | None = None
 
 
 class RefocusRequest(BaseModel):
@@ -285,10 +293,15 @@ def create_app(
     )
     resolved_assets_dir = Path(assets_dir)
     sessions: OrderedDict[str, SessionState] = OrderedDict()
+    estimator_cache: dict[str, Any] = {}
+    if hasattr(active_pipeline, "model_key") and hasattr(active_pipeline, "depth_estimator"):
+        estimator_cache[str(getattr(active_pipeline, "model_key"))] = getattr(
+            active_pipeline, "depth_estimator"
+        )
 
     app = FastAPI(
         title="ApertureLab — Interactive Neural Refocusing Studio",
-        version="1.0.0",
+        version="2.0.0",
     )
     app.state.pipeline = active_pipeline
     app.state.sessions = sessions
@@ -398,8 +411,52 @@ def create_app(
             "status": "ok",
             "device": device,
             "model_name": model_name,
+            "model_key": str(getattr(active_pipeline, "model_key", "v2-base")),
             "available_methods": list(active_pipeline.available_methods()),
+            "supported_models": sorted(SUPPORTED_DEPTH_MODELS.keys()),
         }
+
+    @app.post("/api/model")
+    def switch_model(req: SwitchModelRequest) -> dict[str, Any]:
+        if req.model_key not in SUPPORTED_DEPTH_MODELS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported model_key '{req.model_key}'. Choose from {sorted(SUPPORTED_DEPTH_MODELS)}.",
+            )
+        if hasattr(active_pipeline, "depth_estimator"):
+            if req.model_key not in estimator_cache:
+                from refocus.depth import DepthAnythingV2Estimator
+
+                dev = str(getattr(active_pipeline, "device", DEFAULT_DEVICE))
+                estimator_cache[req.model_key] = DepthAnythingV2Estimator(
+                    model_key=req.model_key, device=dev
+                )
+            setattr(active_pipeline, "depth_estimator", estimator_cache[req.model_key])
+            setattr(active_pipeline, "model_key", req.model_key)
+        else:
+            setattr(active_pipeline, "model_key", req.model_key)
+
+        device, model_name = _extract_pipeline_info(active_pipeline)
+        resp: dict[str, Any] = {
+            "status": "ok",
+            "model_key": req.model_key,
+            "model_name": model_name,
+            "device": device,
+        }
+        if req.session_id and req.session_id in sessions:
+            session = _get_session(req.session_id)
+            depth_result = active_pipeline.estimate_depth(
+                session.image_rgb,
+                cache_key=session.cache_key,
+                refine=True,
+            )
+            session.depth_result = depth_result
+            raw_vis = depth_to_colormap(depth_result.raw_depth)
+            refined_vis = depth_to_colormap(depth_result.active_depth)
+            resp["depth_ms"] = round(float(depth_result.inference_ms), 2)
+            resp["raw_depth_b64"] = encode_rgb_png_b64(raw_vis)
+            resp["refined_depth_b64"] = encode_rgb_png_b64(refined_vis)
+        return resp
 
     @app.get("/api/samples")
     def list_samples() -> dict[str, Any]:

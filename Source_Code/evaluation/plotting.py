@@ -147,7 +147,7 @@ def generate_comparison_figure(
     fig, axes = plt.subplots(
         nrows,
         ncols,
-        figsize=(ncols * panel_w, nrows * panel_h + (0.45 if title else 0.15)),
+        figsize=(ncols * panel_w, nrows * (panel_h + 0.28) + (0.45 if title else 0.15)),
         squeeze=False,
     )
     flat_axes = axes.ravel()
@@ -156,13 +156,14 @@ def generate_comparison_figure(
         if idx < n_panels:
             label, img = panels[idx]
             ax.imshow(np.clip(img, 0.0, 1.0))
-            ax.set_title(label, pad=4)
+            ax.set_title(label, pad=5, fontsize=9.0)
         ax.set_axis_off()
 
     if title:
-        fig.suptitle(title, fontweight="bold", y=0.99)
-
-    fig.tight_layout(pad=0.6)
+        fig.suptitle(title, fontweight="bold", y=0.985)
+        fig.tight_layout(pad=0.65, h_pad=1.35, w_pad=0.55, rect=(0.0, 0.0, 1.0, 0.95))
+    else:
+        fig.tight_layout(pad=0.65, h_pad=1.35, w_pad=0.55)
     fig.savefig(out, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -398,6 +399,10 @@ def generate_ablation_and_metrics_charts(
                     va="bottom",
                     fontsize=7.5,
                 )
+            y_top = max(vals) if vals else 1.0
+            if ref_line is not None:
+                y_top = max(y_top, ref_line)
+            ax.set_ylim(0.0, y_top * 1.18 if y_top > 0 else 1.0)
 
         fig.tight_layout(pad=0.9)
         metrics_path = out_dir / "metrics_comparison.png"
@@ -416,10 +421,11 @@ def generate_ablation_and_metrics_charts(
 
         x = np.arange(len(methods_present))
         width = 0.34
-        fig, axes = plt.subplots(1, 2, figsize=(6.8, 2.9))
+        fig, axes = plt.subplots(1, 3, figsize=(8.8, 2.95))
         for ax, metric_key, metric_title in (
-            (axes[0], "boundary_bleeding_index", "Boundary Bleeding Index (↓)"),
+            (axes[0], "boundary_bleeding_index", "Boundary Bleeding (↓)"),
             (axes[1], "halo_gradient_error", "Halo Gradient Error (↓)"),
+            (axes[2], "in_focus_sharpness_ratio", "In-Focus Sharpness (↑)"),
         ):
             raw_vals = [
                 float(lookup[(m, False)][metric_key]) if (m, False) in lookup else 0.0
@@ -434,11 +440,13 @@ def generate_ablation_and_metrics_charts(
             ax.set_title(metric_title, fontweight="bold")
             ax.set_xticks(x)
             ax.set_xticklabels([_pretty_label(m) for m in methods_present], rotation=12, ha="right")
+            y_max_abl = max(raw_vals + ref_vals + [1e-4])
+            ax.set_ylim(0.0, y_max_abl * 1.32)
             ax.grid(axis="y", linestyle=":")
             ax.set_axisbelow(True)
-            ax.legend(frameon=True)
+            ax.legend(frameon=True, loc="upper left", fontsize=7.4)
 
-        fig.suptitle("Guided Depth Refinement Ablation", fontweight="bold", y=1.01)
+        fig.suptitle("Guided Depth Refinement Ablation (Real Photographs)", fontweight="bold", y=1.01)
         fig.tight_layout(pad=0.8)
         ablation_path = out_dir / "guided_filter_ablation.png"
         fig.savefig(ablation_path, dpi=dpi, bbox_inches="tight")
@@ -454,56 +462,142 @@ def generate_ablation_and_metrics_charts(
         )
         mp_vals = [p[0] for p in res_order]
         res_labels = [p[1] for p in res_order]
+        has_dual_models = any("depth_small_cold_ms" in r and "depth_cached_ms" in r for r in runtime_rows)
 
-        fig, ax = plt.subplots(figsize=(5.6, 3.3))
+        if has_dual_models:
+            fig, (ax_ren, ax_dep) = plt.subplots(1, 2, figsize=(8.2, 3.2))
 
-        # Plot depth inference curve (averaged across methods per resolution)
-        depth_by_res: list[float] = []
-        for _, res_lbl in res_order:
-            vals = [float(r["depth_ms"]) for r in runtime_rows if str(r["resolution"]) == res_lbl]
-            depth_by_res.append(float(np.mean(vals)) if vals else 0.0)
-        ax.plot(
-            mp_vals,
-            depth_by_res,
-            marker="s",
-            linestyle="--",
-            color="#333333",
-            linewidth=1.5,
-            label="Depth Estimation (1× cached)",
-        )
-
-        for idx, m in enumerate(methods_rt):
-            m_vals = []
+            # Left panel: Interactive refocusing render latency + cached depth lookup
+            cached_by_res: list[float] = []
             for _, res_lbl in res_order:
-                matches = [
-                    float(r["render_ms"])
-                    for r in runtime_rows
-                    if str(r["method"]) == m and str(r["resolution"]) == res_lbl
-                ]
-                m_vals.append(float(np.mean(matches)) if matches else 0.0)
-            color = _METHOD_COLORS.get(m, _PALETTE[idx % len(_PALETTE)])
+                vals = [float(r["depth_cached_ms"]) for r in runtime_rows if str(r["resolution"]) == res_lbl]
+                cached_by_res.append(float(np.mean(vals)) if vals else 0.0)
+            ax_ren.plot(
+                mp_vals,
+                cached_by_res,
+                marker="s",
+                linestyle="--",
+                color="#444444",
+                linewidth=1.4,
+                label="Cached Depth Lookup",
+            )
+            all_ren_vals = list(cached_by_res)
+            for idx, m in enumerate(methods_rt):
+                m_vals = []
+                for _, res_lbl in res_order:
+                    matches = [
+                        float(r["render_ms"])
+                        for r in runtime_rows
+                        if str(r["method"]) == m and str(r["resolution"]) == res_lbl
+                    ]
+                    m_vals.append(float(np.mean(matches)) if matches else 0.0)
+                all_ren_vals.extend(m_vals)
+                color = _METHOD_COLORS.get(m, _PALETTE[idx % len(_PALETTE)])
+                ax_ren.plot(
+                    mp_vals,
+                    m_vals,
+                    marker="o",
+                    linewidth=1.8,
+                    color=color,
+                    label=_pretty_label(m),
+                )
+            ax_ren.set_title("Interactive Refocusing (Cached Depth)", fontweight="bold")
+            ax_ren.set_xlabel("Resolution (Megapixels)")
+            ax_ren.set_ylabel("Latency (ms)")
+            ax_ren.set_xticks(mp_vals)
+            ax_ren.set_xticklabels([f"{lbl}\n({mp:.2f} MP)" for lbl, mp in zip(res_labels, mp_vals)])
+            ax_ren.set_ylim(0.0, max(all_ren_vals + [100.0]) * 1.44)
+            ax_ren.grid(True, linestyle=":")
+            ax_ren.legend(frameon=True, loc="upper left", fontsize=7.0, ncol=1)
+
+            # Right panel: One-time cold neural depth inference (v2-small vs v2-base)
+            base_cold: list[float] = []
+            small_cold: list[float] = []
+            for _, res_lbl in res_order:
+                b_vals = [float(r["depth_cold_ms"]) for r in runtime_rows if str(r["resolution"]) == res_lbl]
+                s_vals = [float(r["depth_small_cold_ms"]) for r in runtime_rows if str(r["resolution"]) == res_lbl]
+                base_cold.append(float(np.mean(b_vals)) if b_vals else 0.0)
+                small_cold.append(float(np.mean(s_vals)) if s_vals else 0.0)
+            ax_dep.plot(
+                mp_vals,
+                base_cold,
+                marker="D",
+                linewidth=1.9,
+                color="#0072B2",
+                label="Depth Anything V2 Base (Default)",
+            )
+            ax_dep.plot(
+                mp_vals,
+                small_cold,
+                marker="s",
+                linewidth=1.9,
+                color="#009E73",
+                label="Depth Anything V2 Small (Fast)",
+            )
+            ax_dep.set_title("One-Time Cold Neural Depth (CPU)", fontweight="bold")
+            ax_dep.set_xlabel("Resolution (Megapixels)")
+            ax_dep.set_ylabel("Inference Time (ms)")
+            ax_dep.set_xticks(mp_vals)
+            ax_dep.set_xticklabels([f"{lbl}\n({mp:.2f} MP)" for lbl, mp in zip(res_labels, mp_vals)])
+            ax_dep.set_ylim(0.0, max(base_cold + small_cold + [100.0]) * 1.35)
+            ax_dep.grid(True, linestyle=":")
+            ax_dep.legend(frameon=True, loc="upper left", fontsize=7.2)
+
+            fig.tight_layout(pad=0.8)
+            runtime_path = out_dir / "runtime_scaling.png"
+            fig.savefig(runtime_path, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            saved["runtime_scaling"] = runtime_path
+        else:
+            fig, ax = plt.subplots(figsize=(5.6, 3.3))
+
+            # Plot depth inference curve (averaged across methods per resolution)
+            depth_by_res: list[float] = []
+            for _, res_lbl in res_order:
+                vals = [float(r["depth_ms"]) for r in runtime_rows if str(r["resolution"]) == res_lbl]
+                depth_by_res.append(float(np.mean(vals)) if vals else 0.0)
             ax.plot(
                 mp_vals,
-                m_vals,
-                marker="o",
-                linewidth=1.8,
-                color=color,
-                label=_pretty_label(m),
+                depth_by_res,
+                marker="s",
+                linestyle="--",
+                color="#333333",
+                linewidth=1.5,
+                label="Depth Estimation (1× cached)",
             )
 
-        ax.set_title("Runtime Scaling vs. Image Resolution", fontweight="bold")
-        ax.set_xlabel("Resolution (Megapixels)")
-        ax.set_ylabel("Latency (ms)")
-        ax.set_xticks(mp_vals)
-        ax.set_xticklabels([f"{lbl}\n({mp:.2f} MP)" for lbl, mp in zip(res_labels, mp_vals)])
-        ax.grid(True, linestyle=":")
-        ax.legend(frameon=True, loc="upper left")
+            for idx, m in enumerate(methods_rt):
+                m_vals = []
+                for _, res_lbl in res_order:
+                    matches = [
+                        float(r["render_ms"])
+                        for r in runtime_rows
+                        if str(r["method"]) == m and str(r["resolution"]) == res_lbl
+                    ]
+                    m_vals.append(float(np.mean(matches)) if matches else 0.0)
+                color = _METHOD_COLORS.get(m, _PALETTE[idx % len(_PALETTE)])
+                ax.plot(
+                    mp_vals,
+                    m_vals,
+                    marker="o",
+                    linewidth=1.8,
+                    color=color,
+                    label=_pretty_label(m),
+                )
 
-        fig.tight_layout(pad=0.8)
-        runtime_path = out_dir / "runtime_scaling.png"
-        fig.savefig(runtime_path, dpi=dpi, bbox_inches="tight")
-        plt.close(fig)
-        saved["runtime_scaling"] = runtime_path
+            ax.set_title("Runtime Scaling vs. Image Resolution", fontweight="bold")
+            ax.set_xlabel("Resolution (Megapixels)")
+            ax.set_ylabel("Latency (ms)")
+            ax.set_xticks(mp_vals)
+            ax.set_xticklabels([f"{lbl}\n({mp:.2f} MP)" for lbl, mp in zip(res_labels, mp_vals)])
+            ax.grid(True, linestyle=":")
+            ax.legend(frameon=True, loc="upper left")
+
+            fig.tight_layout(pad=0.8)
+            runtime_path = out_dir / "runtime_scaling.png"
+            fig.savefig(runtime_path, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            saved["runtime_scaling"] = runtime_path
 
     return saved
 

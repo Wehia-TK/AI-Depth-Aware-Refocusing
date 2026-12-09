@@ -1,9 +1,10 @@
-"""Reproducible experimental campaign runner for Topic 07 (TKT-09).
+"""Reproducible experimental campaign runner for Topic 07 (TKT-09 / v2.0).
 
-Executes all four benchmark suites deterministically on CPU using the real
-``DepthAnythingV2Estimator`` (``depth-anything/Depth-Anything-V2-Small-hf``) and
-writes all authentic, measured CSV/Markdown/LaTeX tables, 300-DPI IEEE figures,
-and reproducibility metadata into ``Results/``.
+Executes all five benchmark suites deterministically on CPU using the real
+``DepthAnythingV2Estimator`` (``Depth-Anything-V2-Base-hf`` default plus
+``Depth-Anything-V2-Small-hf`` runtime comparison) and Hybrid ``Mask R-CNN + SlimSAM``
+Subject Focus Lock, writing all authentic, measured CSV/Markdown/LaTeX tables,
+300-DPI IEEE figures, and reproducibility metadata into ``Results/``.
 
 Usage:
     python Source_Code/tools/run_experiments.py
@@ -58,9 +59,9 @@ from evaluation.plotting import (  # noqa: E402
 )
 from refocus.config import (  # noqa: E402
     ASSETS_DIR,
-    DEFAULT_DEPTH_MODEL,
     DEFAULT_DEVICE,
     RESULTS_DIR,
+    SUPPORTED_DEPTH_MODELS,
 )
 from refocus.depth import DepthAnythingV2Estimator  # noqa: E402
 from refocus.io_utils import load_image_rgb, validate_depth_map  # noqa: E402
@@ -71,6 +72,10 @@ DATASET_INDEX_PATH = ASSETS_DIR / "dataset_index.json"
 TABLES_DIR = RESULTS_DIR / "tables"
 FIGURES_DIR = RESULTS_DIR / "figures"
 MANIFEST_PATH = RESULTS_DIR / "experiment_manifest.json"
+PRIMARY_MODEL_KEY = "v2-base"
+PRIMARY_MODEL_ID = SUPPORTED_DEPTH_MODELS[PRIMARY_MODEL_KEY]
+GUIDED_RADIUS = 5
+GUIDED_EPS = 2e-3
 RUNTIME_RESOLUTIONS: tuple[tuple[int, int], ...] = (
     (480, 320),
     (720, 480),
@@ -163,6 +168,8 @@ def _save_runtime_csv(rows: list[dict[str, Any]], path: Path) -> Path:
         "method",
         "depth_cold_ms",
         "depth_cached_ms",
+        "depth_small_cold_ms",
+        "depth_small_cached_ms",
         "depth_ms",
         "render_ms",
         "total_cold_ms",
@@ -182,6 +189,8 @@ def _save_runtime_csv(rows: list[dict[str, Any]], path: Path) -> Path:
                     "method": row["method"],
                     "depth_cold_ms": f"{row['depth_cold_ms']:.3f}",
                     "depth_cached_ms": f"{row['depth_cached_ms']:.3f}",
+                    "depth_small_cold_ms": f"{row['depth_small_cold_ms']:.3f}",
+                    "depth_small_cached_ms": f"{row['depth_small_cached_ms']:.3f}",
                     "depth_ms": f"{row['depth_ms']:.3f}",
                     "render_ms": f"{row['render_ms']:.3f}",
                     "total_cold_ms": f"{row['total_cold_ms']:.3f}",
@@ -244,6 +253,7 @@ def _generate_bokeh_shapes_figure(
             max_blur_radius=22.0,
             focal_range=0.05,
             bokeh_shape=shape_key,  # type: ignore[arg-type]
+            highlight_boost=1.4,
             use_guided_refinement=True,
             method="occlusion_layered",
         )
@@ -296,7 +306,7 @@ def _generate_bokeh_shapes_figure(
         fontweight="bold",
         y=0.99,
     )
-    fig.tight_layout(pad=0.55)
+    fig.tight_layout(pad=0.65, w_pad=0.95, h_pad=0.75, rect=(0.0, 0.0, 1.0, 0.95))
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
@@ -310,44 +320,83 @@ def _run_cpu_runtime_benchmark(
     methods: tuple[RendererMethod, ...] = DEFAULT_METHODS,
     repeats: int = 2,
 ) -> list[dict[str, Any]]:
-    """Profile cold vs cached Depth Anything V2 CPU latency and all 4 renderers."""
-    cold_estimator = DepthAnythingV2Estimator(
+    """Profile steady-state cold vs cached CPU latency for v2-base, v2-small, and all 4 renderers."""
+    cold_base_est = DepthAnythingV2Estimator(
+        model_key="v2-base",
+        device=DEFAULT_DEVICE,
+        use_disk_cache=False,
+        max_memory_items=1,
+    )
+    cold_base_pipe = RefocusPipeline(depth_estimator=cold_base_est, device=DEFAULT_DEVICE)
+
+    cold_small_est = DepthAnythingV2Estimator(
         model_key="v2-small",
         device=DEFAULT_DEVICE,
         use_disk_cache=False,
         max_memory_items=1,
     )
-    cold_pipeline = RefocusPipeline(depth_estimator=cold_estimator, device=DEFAULT_DEVICE)
+    cold_small_pipe = RefocusPipeline(depth_estimator=cold_small_est, device=DEFAULT_DEVICE)
+    cached_small_pipe = RefocusPipeline(model_key="v2-small", device=DEFAULT_DEVICE)
+
+    # One throwaway warmup per model so steady-state CPU timings exclude PyTorch allocator warmup
+    warm_img = cv2.resize(base_image, (320, 214), interpolation=cv2.INTER_AREA).astype(np.float32)
+    _ = cold_base_pipe.estimate_depth(warm_img, cache_key="warmup_base", refine=True, guided_radius=GUIDED_RADIUS, guided_eps=GUIDED_EPS)
+    _ = cold_small_pipe.estimate_depth(warm_img, cache_key="warmup_small", refine=True, guided_radius=GUIDED_RADIUS, guided_eps=GUIDED_EPS)
 
     rows: list[dict[str, Any]] = []
     for width, height in resolutions:
         img = cv2.resize(base_image, (width, height), interpolation=cv2.INTER_AREA)
         img = np.ascontiguousarray(np.clip(img, 0.0, 1.0), dtype=np.float32)
 
-        # Cold depth inference (guaranteed cache miss every repeat)
-        cold_times: list[float] = []
+        # Steady-state cold inference: Depth Anything V2 Base
+        base_cold_times: list[float] = []
         depth_res: DepthResult | None = None
         for rep in range(repeats):
             t0 = time.perf_counter()
-            depth_res = cold_pipeline.estimate_depth(
+            depth_res = cold_base_pipe.estimate_depth(
                 img,
-                cache_key=f"cold_{width}x{height}_{rep}_{time.perf_counter_ns()}",
+                cache_key=f"cold_base_{width}x{height}_{rep}_{time.perf_counter_ns()}",
                 refine=True,
+                guided_radius=GUIDED_RADIUS,
+                guided_eps=GUIDED_EPS,
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
-            cold_times.append(depth_res.inference_ms if depth_res.inference_ms > 0.0 else elapsed)
+            base_cold_times.append(depth_res.inference_ms if depth_res.inference_ms > 0.0 else elapsed)
         assert depth_res is not None
-        mean_cold_ms = float(np.mean(cold_times))
+        mean_base_cold_ms = float(np.median(base_cold_times))
 
-        # Cached depth lookup (warm disk/memory cache hit)
+        # Steady-state cold inference: Depth Anything V2 Small
+        small_cold_times: list[float] = []
+        for rep in range(repeats):
+            t0 = time.perf_counter()
+            s_res = cold_small_pipe.estimate_depth(
+                img,
+                cache_key=f"cold_small_{width}x{height}_{rep}_{time.perf_counter_ns()}",
+                refine=True,
+                guided_radius=GUIDED_RADIUS,
+                guided_eps=GUIDED_EPS,
+            )
+            elapsed = (time.perf_counter() - t0) * 1000.0
+            small_cold_times.append(s_res.inference_ms if s_res.inference_ms > 0.0 else elapsed)
+        mean_small_cold_ms = float(np.median(small_cold_times))
+
+        # Cached depth lookup (warm disk/memory cache hit + guided filter)
         cache_key = f"bench_runtime_{width}x{height}"
-        pipeline.estimate_depth(img, cache_key=cache_key, refine=True)
-        cached_times: list[float] = []
+        pipeline.estimate_depth(img, cache_key=cache_key, refine=True, guided_radius=GUIDED_RADIUS, guided_eps=GUIDED_EPS)
+        cached_base_times: list[float] = []
         for _ in range(repeats):
             t0 = time.perf_counter()
-            _ = pipeline.estimate_depth(img, cache_key=cache_key, refine=True)
-            cached_times.append((time.perf_counter() - t0) * 1000.0)
-        mean_cached_ms = float(np.mean(cached_times))
+            _ = pipeline.estimate_depth(img, cache_key=cache_key, refine=True, guided_radius=GUIDED_RADIUS, guided_eps=GUIDED_EPS)
+            cached_base_times.append((time.perf_counter() - t0) * 1000.0)
+        mean_base_cached_ms = float(np.median(cached_base_times))
+
+        cached_small_pipe.estimate_depth(img, cache_key=cache_key, refine=True, guided_radius=GUIDED_RADIUS, guided_eps=GUIDED_EPS)
+        cached_small_times: list[float] = []
+        for _ in range(repeats):
+            t0 = time.perf_counter()
+            _ = cached_small_pipe.estimate_depth(img, cache_key=cache_key, refine=True, guided_radius=GUIDED_RADIUS, guided_eps=GUIDED_EPS)
+            cached_small_times.append((time.perf_counter() - t0) * 1000.0)
+        mean_small_cached_ms = float(np.median(cached_small_times))
 
         for method in methods:
             params = FocusParams(
@@ -357,6 +406,8 @@ def _run_cpu_runtime_benchmark(
                 focal_range=0.05,
                 bokeh_shape="disk",
                 use_guided_refinement=True,
+                guided_radius=GUIDED_RADIUS,
+                guided_eps=GUIDED_EPS,
                 method=method,
             )
             render_times: list[float] = []
@@ -365,7 +416,7 @@ def _run_cpu_runtime_benchmark(
                 res = pipeline.refocus(img, params, depth_result=depth_res)
                 elapsed = (time.perf_counter() - t0) * 1000.0
                 render_times.append(res.render_ms if res.render_ms > 0.0 else elapsed)
-            mean_render_ms = float(np.mean(render_times))
+            mean_render_ms = float(np.median(render_times))
 
             rows.append(
                 {
@@ -374,15 +425,213 @@ def _run_cpu_runtime_benchmark(
                     "resolution": f"{int(width)}x{int(height)}",
                     "megapixels": float(width * height) / 1e6,
                     "method": str(method),
-                    "depth_cold_ms": mean_cold_ms,
-                    "depth_cached_ms": mean_cached_ms,
-                    "depth_ms": mean_cold_ms,
+                    "depth_cold_ms": mean_base_cold_ms,
+                    "depth_cached_ms": mean_base_cached_ms,
+                    "depth_small_cold_ms": mean_small_cold_ms,
+                    "depth_small_cached_ms": mean_small_cached_ms,
+                    "depth_ms": mean_base_cold_ms,
                     "render_ms": mean_render_ms,
-                    "total_cold_ms": mean_cold_ms + mean_render_ms,
-                    "total_cached_ms": mean_cached_ms + mean_render_ms,
-                    "total_ms": mean_cold_ms + mean_render_ms,
+                    "total_cold_ms": mean_base_cold_ms + mean_render_ms,
+                    "total_cached_ms": mean_base_cached_ms + mean_render_ms,
+                    "total_ms": mean_base_cold_ms + mean_render_ms,
                 }
             )
+    return rows
+
+
+def _render_cyan_mask_overlay(image_rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Create a cyan-highlighted silhouette overlay matching ApertureLab Studio."""
+    alpha = np.clip(np.asarray(mask, dtype=np.float32), 0.0, 1.0)[..., None]
+    dimmed = image_rgb * 0.34
+    cyan = np.array([0.10, 0.78, 0.98], dtype=np.float32)
+    tinted = image_rgb * 0.70 + cyan * 0.30
+    vis = dimmed * (1.0 - alpha) + tinted * alpha
+    bin_u8 = (alpha[..., 0] >= 0.5).astype(np.uint8)
+    edge = cv2.morphologyEx(bin_u8, cv2.MORPH_GRADIENT, np.ones((3, 3), dtype=np.uint8)) > 0
+    vis[edge] = np.array([0.20, 0.88, 1.0], dtype=np.float32)
+    return np.clip(vis, 0.0, 1.0).astype(np.float32)
+
+
+def _laplacian_energy(img_rgb: np.ndarray, mask_bool: np.ndarray) -> float:
+    gray = cv2.cvtColor(np.clip(img_rgb, 0.0, 1.0).astype(np.float32), cv2.COLOR_RGB2GRAY)
+    lap = cv2.Laplacian(gray, cv2.CV_32F)
+    if not np.any(mask_bool):
+        return 0.0
+    return float(np.mean(lap[mask_bool] ** 2))
+
+
+def _masked_psnr_db(ref_rgb: np.ndarray, est_rgb: np.ndarray, mask_bool: np.ndarray) -> float:
+    if not np.any(mask_bool):
+        return 100.0
+    diff = (ref_rgb[mask_bool] - est_rgb[mask_bool]).astype(np.float64)
+    mse = float(np.mean(diff * diff))
+    if mse <= 1e-12:
+        return 100.0
+    return float(min(100.0, 10.0 * np.log10(1.0 / mse)))
+
+
+def _run_subject_lock_experiment(
+    pipeline: RefocusPipeline,
+    manifest: dict[str, Any],
+    output_fig: Path,
+    output_csv: Path,
+    dpi: int = 300,
+) -> list[dict[str, Any]]:
+    """Experiment 5: Pure Depth-Plane Focus vs Hybrid AI Subject Lock + Hole Punch."""
+    cases = [
+        ("real_04_perspective_motorcycle", (390, 290), "Motorcycle (Angled Depth + Fork/Handlebar Gaps)"),
+        ("real_02_tabletop_coffee", (300, 210), "Coffee Cup (Curved Rim Over Dining Table)"),
+    ]
+
+    rows: list[dict[str, Any]] = []
+    panel_rows: list[tuple[str, tuple[int, int], np.ndarray, np.ndarray, np.ndarray, np.ndarray, str]] = []
+
+    for scene_id, click_pt, caption in cases:
+        entry = _load_scene_entry(manifest, scene_id)
+        img = load_image_rgb(_REPO_ROOT / entry["image_path"])
+        h, w = img.shape[:2]
+        depth_res = pipeline.estimate_depth(
+            img,
+            cache_key=f"{scene_id}_{w}x{h}",
+            refine=True,
+            guided_radius=GUIDED_RADIUS,
+            guided_eps=GUIDED_EPS,
+        )
+
+        # Run Mask R-CNN + SlimSAM once and measure segmentation latency
+        t_seg = time.perf_counter()
+        seg_res = pipeline.segment_subjects(img, cache_key=f"{scene_id}_{w}x{h}")
+        seg_ms = (time.perf_counter() - t_seg) * 1000.0
+
+        common_kwargs: dict[str, Any] = dict(
+            focus_point=click_pt,
+            aperture=1.0,
+            max_blur_radius=24.0,
+            focal_range=0.025,
+            bokeh_shape="disk",
+            num_layers=12,
+            use_guided_refinement=True,
+            guided_radius=GUIDED_RADIUS,
+            guided_eps=GUIDED_EPS,
+            method="occlusion_layered",
+        )
+        res_pure = pipeline.refocus(
+            img,
+            FocusParams(**common_kwargs, subject_lock=False),
+            depth_result=depth_res,
+        )
+        res_lock = pipeline.refocus(
+            img,
+            FocusParams(**common_kwargs, subject_lock=True),
+            depth_result=depth_res,
+            segmentation_result=seg_res,
+        )
+
+        subj_mask = res_lock.metadata.get("subject_mask")
+        assert isinstance(subj_mask, np.ndarray), f"Subject lock did not produce a mask for {scene_id}"
+        locked_label = str(res_lock.metadata.get("locked_subject_label") or "object")
+
+        subj_interior = subj_mask >= 0.70
+        bg_region = subj_mask <= 0.15
+        orig_subj_lap = max(_laplacian_energy(img, subj_interior), 1e-12)
+        orig_bg_lap = max(_laplacian_energy(img, bg_region), 1e-12)
+
+        sharp_pure = _laplacian_energy(res_pure.image_rgb, subj_interior) / orig_subj_lap
+        sharp_lock = _laplacian_energy(res_lock.image_rgb, subj_interior) / orig_subj_lap
+        psnr_pure = _masked_psnr_db(img, res_pure.image_rgb, subj_interior)
+        psnr_lock = _masked_psnr_db(img, res_lock.image_rgb, subj_interior)
+        bg_sharp_lock = _laplacian_energy(res_lock.image_rgb, bg_region) / orig_bg_lap
+        bg_blur_reduction_pct = (1.0 - min(1.0, bg_sharp_lock)) * 100.0
+
+        rows.append(
+            {
+                "scene_id": scene_id,
+                "click_x": click_pt[0],
+                "click_y": click_pt[1],
+                "locked_label": locked_label,
+                "mask_coverage_pct": float(np.mean(subj_mask >= 0.5) * 100.0),
+                "subject_sharpness_pure_depth": sharp_pure,
+                "subject_sharpness_locked": sharp_lock,
+                "subject_psnr_pure_depth_db": psnr_pure,
+                "subject_psnr_locked_db": psnr_lock,
+                "bg_blur_reduction_pct": bg_blur_reduction_pct,
+                "segment_ms": seg_ms,
+                "render_ms": float(res_lock.render_ms),
+            }
+        )
+        overlay = _render_cyan_mask_overlay(img, subj_mask)
+        panel_rows.append((caption, click_pt, img, res_pure.image_rgb, overlay, res_lock.image_rgb, locked_label))
+
+    # Save CSV
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = list(rows[0].keys())
+    with output_csv.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for r in rows:
+            writer.writerow(
+                {
+                    k: (f"{v:.4f}" if isinstance(v, float) else v)
+                    for k, v in r.items()
+                }
+            )
+
+    # Render 2x4 300-DPI IEEE Figure
+    plt.rcParams.update(
+        {
+            "font.family": "serif",
+            "font.serif": ["DejaVu Serif", "Times New Roman", "Times"],
+            "font.size": 8.5,
+            "axes.titlesize": 9.0,
+            "figure.titlesize": 10.5,
+        }
+    )
+    fig, axes = plt.subplots(len(panel_rows), 4, figsize=(10.8, 4.95))
+    col_titles = [
+        "Input RGB + Focus Click",
+        "Pure Depth-Plane Focus",
+        "Subject Mask + Hole Punch",
+        "AI Subject Lock (Ours)",
+    ]
+    for r_idx, (caption, (cx, cy), img, pure_img, mask_vis, lock_img, lbl) in enumerate(panel_rows):
+        imgs = [img, pure_img, mask_vis, lock_img]
+        for c_idx, panel in enumerate(imgs):
+            ax = axes[r_idx, c_idx]
+            ax.imshow(np.clip(panel, 0.0, 1.0))
+            if r_idx == 0:
+                ax.set_title(col_titles[c_idx], fontweight="bold", pad=4)
+            if c_idx == 0:
+                ax.plot(cx, cy, marker="o", markersize=9, markerfacecolor="none", markeredgecolor="#38BDF8", markeredgewidth=1.8)
+                ax.plot(cx, cy, marker="+", markersize=11, color="#38BDF8", markeredgewidth=1.4)
+                ax.set_ylabel(caption.split(" (")[0], fontweight="bold", fontsize=8.5, labelpad=5)
+                ax.set_xticks([])
+                ax.set_yticks([])
+                for sp in ax.spines.values():
+                    sp.set_visible(False)
+            else:
+                if c_idx == 2:
+                    ax.text(
+                        0.03,
+                        0.95,
+                        f"Locked: {lbl}",
+                        transform=ax.transAxes,
+                        va="top",
+                        ha="left",
+                        fontsize=7.5,
+                        color="#FFFFFF",
+                        bbox=dict(boxstyle="round,pad=0.22", facecolor="#0B1220", edgecolor="#38BDF8", alpha=0.88),
+                    )
+                ax.set_axis_off()
+
+    fig.suptitle(
+        "Hybrid AI Subject-Aware Focus Lock (Mask R-CNN + SlimSAM + Depth-Gated Hole Punch)",
+        fontweight="bold",
+        y=0.99,
+    )
+    fig.tight_layout(pad=0.65, w_pad=0.95, h_pad=0.75, rect=(0.0, 0.0, 1.0, 0.95))
+    output_fig.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_fig, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
     return rows
 
 
@@ -396,23 +645,25 @@ def main() -> None:
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
     print("=" * 72)
-    print("Topic 07 — Reproducible Experiments Runner (TKT-09)")
-    print(f"Device: {DEFAULT_DEVICE} | Model: {DEFAULT_DEPTH_MODEL}")
+    print("Topic 07 — Reproducible Experiments Runner (v2.0)")
+    print(f"Device: {DEFAULT_DEVICE} | Model: {PRIMARY_MODEL_ID} (r={GUIDED_RADIUS}, eps={GUIDED_EPS})")
     print("=" * 72)
 
     manifest_data = load_dataset_index(DATASET_INDEX_PATH)
-    pipeline = RefocusPipeline(model_key="v2-small", device=DEFAULT_DEVICE)
+    pipeline = RefocusPipeline(model_key=PRIMARY_MODEL_KEY, device=DEFAULT_DEVICE)
 
     # ------------------------------------------------------------------
     # Experiment 1: Method Comparison across Synthetic GT & Real Scenes
     # ------------------------------------------------------------------
-    print("\n[Experiment 1/4] Running method comparison across 3 synthetic GT + 5 real scenes...")
+    print("\n[Experiment 1/5] Running method comparison across 3 synthetic GT + 5 real scenes...")
     exp1_reports: list[MetricReport] = run_benchmark_suite(
         pipeline,
         DATASET_INDEX_PATH,
         methods=DEFAULT_METHODS,
         focus_presets=("near", "far"),
         use_guided_refinement=True,
+        guided_radius=GUIDED_RADIUS,
+        guided_eps=GUIDED_EPS,
         use_gt_depth_for_synthetic=True,
     )
     save_metrics_csv(exp1_reports, TABLES_DIR / "metrics_all.csv")
@@ -429,7 +680,7 @@ def main() -> None:
         format_markdown_table(exp1_reports, aggregate=True),
         "\n\n## Synthetic Ground-Truth Scenes (3 Scenes × Near/Far, with Full-Reference GT DoF)\n",
         format_markdown_table(syn_reports, aggregate=True),
-        "\n\n## Real Photographs (5 Scenes × Near/Far, Depth Anything V2 Small CPU)\n",
+        "\n\n## Real Photographs (5 Scenes × Near/Far, Depth Anything V2 Base CPU)\n",
         format_markdown_table(real_reports, aggregate=True),
         "\n",
     ]
@@ -450,7 +701,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # Experiment 2: Guided Depth Refinement Ablation
     # ------------------------------------------------------------------
-    print("\n[Experiment 2/4] Running RGB-Guided Depth Refinement ablation on real scenes...")
+    print("\n[Experiment 2/5] Running RGB-Guided Depth Refinement ablation on real scenes...")
     real_scene_ids = [s["scene_id"] for s in manifest_data["scenes"] if s["category"] == "real"]
     ablation_reports: list[MetricReport] = run_guided_filter_ablation(
         pipeline,
@@ -458,8 +709,8 @@ def main() -> None:
         methods=("naive_depth", "occlusion_layered"),
         focus_presets=("near", "far"),
         scene_ids=real_scene_ids,
-        guided_radius=8,
-        guided_eps=1e-3,
+        guided_radius=GUIDED_RADIUS,
+        guided_eps=GUIDED_EPS,
     )
     save_metrics_csv(ablation_reports, TABLES_DIR / "ablation_guided_filter.csv")
     print(f"  -> Saved {len(ablation_reports)} ablation rows to Results/tables/ablation_guided_filter.csv")
@@ -497,7 +748,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     # Experiment 3: Publication-Ready 300-DPI Visual Figures
     # ------------------------------------------------------------------
-    print("\n[Experiment 3/4] Generating 300-DPI visual comparison, focus sweep, and bokeh figures...")
+    print("\n[Experiment 3/5] Generating 300-DPI visual comparison, focus sweep, and bokeh figures...")
     # 3a. Synthetic method comparison (syn_01_layered_cards, near focus)
     generate_comparison_figure(
         syn01_img,
@@ -517,6 +768,8 @@ def main() -> None:
         real02_img,
         cache_key=f"{real02['scene_id']}_{real02_img.shape[1]}x{real02_img.shape[0]}",
         refine=True,
+        guided_radius=GUIDED_RADIUS,
+        guided_eps=GUIDED_EPS,
     )
     real02_params = FocusParams(
         focus_depth=float(real02["focus_presets"]["near"]),
@@ -525,6 +778,8 @@ def main() -> None:
         focal_range=0.05,
         bokeh_shape="disk",
         use_guided_refinement=True,
+        guided_radius=GUIDED_RADIUS,
+        guided_eps=GUIDED_EPS,
         method="occlusion_layered",
     )
     real02_results = pipeline.compare_methods(
@@ -551,6 +806,8 @@ def main() -> None:
         real04_img,
         cache_key=f"{real04['scene_id']}_{real04_img.shape[1]}x{real04_img.shape[0]}",
         refine=True,
+        guided_radius=GUIDED_RADIUS,
+        guided_eps=GUIDED_EPS,
     )
     focus_outputs: dict[str, np.ndarray] = {}
     for label, preset_key in (
@@ -565,6 +822,8 @@ def main() -> None:
             focal_range=0.05,
             bokeh_shape="disk",
             use_guided_refinement=True,
+            guided_radius=GUIDED_RADIUS,
+            guided_eps=GUIDED_EPS,
             method="occlusion_layered",
         )
         focus_outputs[label] = pipeline.refocus(real04_img, p, depth_result=real04_depth).image_rgb
@@ -583,6 +842,8 @@ def main() -> None:
             focal_range=0.05,
             bokeh_shape="disk",
             use_guided_refinement=True,
+            guided_radius=GUIDED_RADIUS,
+            guided_eps=GUIDED_EPS,
             method="occlusion_layered",
         )
         aperture_outputs[label] = pipeline.refocus(real04_img, p, depth_result=real04_depth).image_rgb
@@ -606,20 +867,20 @@ def main() -> None:
     print("     fig_focus_sweep.png, and fig_bokeh_shapes.png")
 
     # ------------------------------------------------------------------
-    # Experiment 4: CPU Runtime Latency Benchmark
+    # Experiment 4: CPU Runtime Latency Benchmark (v2-base & v2-small)
     # ------------------------------------------------------------------
-    print("\n[Experiment 4/4] Profiling CPU runtime latency across 3 resolutions...")
+    print("\n[Experiment 4/5] Profiling CPU runtime latency (v2-base & v2-small) across 3 resolutions...")
     runtime_rows = _run_cpu_runtime_benchmark(
         pipeline,
         base_image=real04_img,
         resolutions=RUNTIME_RESOLUTIONS,
         methods=DEFAULT_METHODS,
-        repeats=2,
+        repeats=3,
     )
     _save_runtime_csv(runtime_rows, TABLES_DIR / "runtime_benchmark.csv")
     print("  -> Saved Results/tables/runtime_benchmark.csv")
 
-    # Generate quantitative charts via evaluation.plotting and map to canonical TKT-09 filenames
+    # Generate quantitative charts via evaluation.plotting and map to canonical filenames
     chart_paths = generate_ablation_and_metrics_charts(
         exp1_reports,
         FIGURES_DIR,
@@ -638,11 +899,24 @@ def main() -> None:
     print("  -> Saved fig_metrics_comparison.png, fig_ablation_guided.png, fig_runtime_scaling.png")
 
     # ------------------------------------------------------------------
+    # Experiment 5: Hybrid AI Subject-Aware Focus Lock Evaluation
+    # ------------------------------------------------------------------
+    print("\n[Experiment 5/5] Evaluating Hybrid AI Subject Focus Lock (Mask R-CNN + SlimSAM)...")
+    subject_lock_rows = _run_subject_lock_experiment(
+        pipeline,
+        manifest_data,
+        FIGURES_DIR / "fig_subject_lock.png",
+        TABLES_DIR / "subject_lock_comparison.csv",
+        dpi=300,
+    )
+    print("  -> Saved Results/tables/subject_lock_comparison.csv & Results/figures/fig_subject_lock.png")
+
+    # ------------------------------------------------------------------
     # Reproducibility Manifest
     # ------------------------------------------------------------------
     elapsed_s = time.perf_counter() - t_start
     manifest_out = {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "ticket": "TKT-09",
         "started_at_utc": started_at,
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -661,19 +935,20 @@ def main() -> None:
         },
         "configuration": {
             "device": DEFAULT_DEVICE,
-            "model_key": "v2-small",
-            "model_id": DEFAULT_DEPTH_MODEL,
+            "model_key": PRIMARY_MODEL_KEY,
+            "model_id": PRIMARY_MODEL_ID,
             "methods": list(DEFAULT_METHODS),
             "focus_presets": ["near", "far"],
             "use_gt_depth_for_synthetic_exp1": True,
-            "guided_radius": 8,
-            "guided_eps": 1e-3,
+            "guided_radius": GUIDED_RADIUS,
+            "guided_eps": GUIDED_EPS,
             "runtime_resolutions": [f"{w}x{h}" for w, h in RUNTIME_RESOLUTIONS],
-            "runtime_repeats": 2,
+            "runtime_repeats": 3,
             "seed": 42,
         },
         "summary_by_method": summary_rows,
         "ablation_summary": aggregate_reports_by_method(ablation_reports),
+        "subject_lock_comparison": subject_lock_rows,
         "runtime_benchmark": runtime_rows,
         "outputs": {
             "tables": sorted(p.name for p in TABLES_DIR.glob("*")),

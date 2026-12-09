@@ -23,8 +23,10 @@ class GuidedDepthRefiner:
 
         Args:
             subsample: Optional fixed subsampling factor (>= 1) for Fast Guided Filter.
-                When None (default), automatically selects 4 for >=512px images, 2 for
-                >=256px images, and 1 (exact full-res) for smaller images.
+                When None (default), automatically selects 2 for >=700px images with
+                radius >= 6 (preserving full-resolution RGB edge alignment via Fast
+                Guided Filter upsampling of linear coefficients) and 1 (exact full-res)
+                otherwise.
         """
         if subsample is not None and subsample < 1:
             raise ValueError(f"subsample must be >= 1, got {subsample}")
@@ -34,7 +36,7 @@ class GuidedDepthRefiner:
         if self._subsample is not None:
             return self._subsample
         min_dim = min(h, w)
-        if min_dim >= 768 and radius >= 6:
+        if min_dim >= 700 and radius >= 6:
             return 2
         return 1
 
@@ -97,17 +99,20 @@ class GuidedDepthRefiner:
         cov_ip_g = mean_ip[..., 1] - mean_g * mean_p
         cov_ip_b = mean_ip[..., 2] - mean_b * mean_p
 
-        # Symmetric 3x3 covariance matrix (Sigma_k + eps * I) per pixel
+        # Symmetric 3x3 covariance matrix (Sigma_k + eps * I) per pixel (batched 3-ch boxFilter)
         i_r = img_work[..., 0]
         i_g = img_work[..., 1]
         i_b = img_work[..., 2]
 
-        var_rr = box(i_r * i_r) - mean_r * mean_r + eps32
-        var_rg = box(i_r * i_g) - mean_r * mean_g
-        var_rb = box(i_r * i_b) - mean_r * mean_b
-        var_gg = box(i_g * i_g) - mean_g * mean_g + eps32
-        var_gb = box(i_g * i_b) - mean_g * mean_b
-        var_bb = box(i_b * i_b) - mean_b * mean_b + eps32
+        diag_sq = box(img_work * img_work)
+        cross_prod = box(np.stack((i_r * i_g, i_r * i_b, i_g * i_b), axis=-1))
+
+        var_rr = diag_sq[..., 0] - mean_r * mean_r + eps32
+        var_gg = diag_sq[..., 1] - mean_g * mean_g + eps32
+        var_bb = diag_sq[..., 2] - mean_b * mean_b + eps32
+        var_rg = cross_prod[..., 0] - mean_r * mean_g
+        var_rb = cross_prod[..., 1] - mean_r * mean_b
+        var_gb = cross_prod[..., 2] - mean_g * mean_b
 
         # Analytical symmetric 3x3 inverse via cofactors (vectorized over all pixels)
         cof_rr = var_gg * var_bb - var_gb * var_gb
@@ -133,8 +138,12 @@ class GuidedDepthRefiner:
         if s > 1:
             mean_ab = cv2.resize(mean_ab, (w, h), interpolation=cv2.INTER_LINEAR)
 
-        q = np.einsum("hwc,hwc->hw", mean_ab[..., :3], img)
-        q += mean_ab[..., 3]
+        q = (
+            mean_ab[..., 0] * img[..., 0]
+            + mean_ab[..., 1] * img[..., 1]
+            + mean_ab[..., 2] * img[..., 2]
+            + mean_ab[..., 3]
+        )
         np.clip(q, np.float32(0.0), np.float32(1.0), out=q)
         return np.ascontiguousarray(q, dtype=np.float32)
 

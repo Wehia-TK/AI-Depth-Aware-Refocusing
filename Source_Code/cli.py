@@ -69,8 +69,8 @@ def _add_shared_optics_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--focal-range",
         type=float,
-        default=0.05,
-        help="In-focus dead-zone half-width in [0.0, 1.0] (default: 0.05).",
+        default=0.025,
+        help="In-focus dead-zone half-width in [0.0, 1.0] (default: 0.025).",
     )
     parser.add_argument(
         "--shape",
@@ -98,19 +98,24 @@ def _add_shared_optics_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--guided-radius",
         type=int,
-        default=8,
-        help="Guided filter window radius in pixels (default: 8).",
+        default=5,
+        help="Guided filter window radius in pixels (default: 5).",
     )
     parser.add_argument(
         "--guided-eps",
         type=float,
-        default=1e-3,
-        help="Guided filter regularization epsilon > 0 (default: 1e-3).",
+        default=2e-3,
+        help="Guided filter regularization epsilon > 0 (default: 2e-3).",
+    )
+    parser.add_argument(
+        "--subject-lock",
+        action="store_true",
+        help="Enable AI Subject-Aware Focus Lock (Hybrid Mask R-CNN + SlimSAM) at --focus-point.",
     )
     parser.add_argument(
         "--save-maps",
         action="store_true",
-        help="Also save Inferno depth map and diverging CoC map PNG visualizations.",
+        help="Also save Inferno depth map, diverging CoC map, and optional subject mask PNGs.",
     )
     parser.add_argument(
         "--max-side",
@@ -121,8 +126,8 @@ def _add_shared_optics_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--model-key",
         choices=tuple(sorted(SUPPORTED_DEPTH_MODELS.keys())),
-        default="v2-small",
-        help="Depth Anything V2 checkpoint key (default: v2-small).",
+        default="v2-base",
+        help="Depth Anything V2 checkpoint key (default: v2-base).",
     )
     parser.add_argument(
         "--device",
@@ -212,6 +217,7 @@ def _build_params(args: argparse.Namespace, method: str) -> FocusParams:
         use_guided_refinement=not bool(args.no_guided_refinement),
         guided_radius=int(args.guided_radius),
         guided_eps=float(args.guided_eps),
+        subject_lock=bool(args.subject_lock),
         method=method,  # type: ignore[arg-type]
     )
 
@@ -224,9 +230,11 @@ def _run_refocus(args: argparse.Namespace) -> int:
     result = pipeline.refocus(image_rgb, params)
     out_path = save_image_rgb(result.image_rgb, args.output)
 
+    locked = result.metadata.get("locked_subject_label")
+    lock_info = f" subject={locked}" if locked else ""
     print(
         f"[refocus] method={result.method} focus_depth={result.params.focus_depth:.3f} "
-        f"guided={result.params.use_guided_refinement} render_ms={result.render_ms:.1f} -> {out_path}"
+        f"guided={result.params.use_guided_refinement}{lock_info} render_ms={result.render_ms:.1f} -> {out_path}"
     )
 
     if args.save_maps:
@@ -234,7 +242,16 @@ def _run_refocus(args: argparse.Namespace) -> int:
         coc_path = out_path.with_name(f"{out_path.stem}_coc.png")
         save_image_rgb(depth_to_colormap(result.depth_used), depth_path)
         save_image_rgb(coc_to_colormap(result.coc_map, result.params.max_blur_radius), coc_path)
-        print(f"[refocus] saved maps -> {depth_path}, {coc_path}")
+        subj_mask = result.metadata.get("subject_mask")
+        if subj_mask is not None:
+            import numpy as np
+
+            mask_path = out_path.with_name(f"{out_path.stem}_subject_mask.png")
+            mask_rgb = np.repeat(np.clip(subj_mask, 0.0, 1.0)[..., None], 3, axis=-1).astype(np.float32)
+            save_image_rgb(mask_rgb, mask_path)
+            print(f"[refocus] saved maps -> {depth_path}, {coc_path}, {mask_path}")
+        else:
+            print(f"[refocus] saved maps -> {depth_path}, {coc_path}")
 
     return 0
 

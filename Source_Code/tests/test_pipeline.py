@@ -373,3 +373,25 @@ def test_cli_subprocess_entrypoint(tmp_path: Path) -> None:
     assert proc.returncode == 0, f"CLI failed: {proc.stderr}"
     assert out_path.is_file()
     assert load_image_rgb(out_path).shape == img.shape
+
+
+def test_cli_parser_defaults_and_subject_lock_flag() -> None:
+    parser = cli.build_parser()
+    args = parser.parse_args(
+        [
+            "refocus",
+            "--input",
+            "in.png",
+            "--output",
+            "out.png",
+            "--focus-point",
+            "10",
+            "20",
+            "--subject-lock",
+        ]
+    )
+    assert args.subject_lock is True
+    assert args.focal_range == pytest.approx(0.025)
+    assert args.guided_radius == 5
+    assert args.guided_eps == pytest.approx(2e-3)
+    assert args.model_key == "v2-base"

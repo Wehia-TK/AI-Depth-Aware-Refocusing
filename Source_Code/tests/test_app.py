@@ -364,3 +364,61 @@ def test_error_handling_404_and_422(client: TestClient) -> None:
         client.post("/api/refocus", json={"session_id": sid, "focus_x": 10}).status_code
         == 422
     )
+
+
+def test_switch_model_endpoint_and_subject_mask_payload(
+    client: TestClient,
+    mock_pipeline: LightweightMockPipeline,
+) -> None:
+    # Health reports supported models & default model_key
+    health = client.get("/api/health").json()
+    assert "v2-base" in health["supported_models"]
+    assert "v2-small" in health["supported_models"]
+
+    # Create a session first
+    sid = client.post("/api/session/sample", json={"sample_id": "real_01_demo"}).json()[
+        "session_id"
+    ]
+    assert mock_pipeline.estimate_calls == 1
+
+    # Switch model to v2-small -> re-estimates active session depth
+    sw_res = client.post(
+        "/api/model",
+        json={"model_key": "v2-small", "session_id": sid},
+    )
+    assert sw_res.status_code == 200
+    sw_data = sw_res.json()
+    assert sw_data["status"] == "ok"
+    assert sw_data["model_key"] == "v2-small"
+    assert "raw_depth_b64" in sw_data
+    assert "refined_depth_b64" in sw_data
+    assert _decode_data_uri_png(sw_data["refined_depth_b64"]).shape == (48, 64, 3)
+    assert mock_pipeline.estimate_calls == 2
+
+    # Invalid model key -> 400
+    bad_res = client.post("/api/model", json={"model_key": "nonexistent-model"})
+    assert bad_res.status_code == 400
+
+    # Verify subject_mask_b64 is rendered cleanly when metadata contains a subject mask
+    orig_refocus = mock_pipeline.refocus
+
+    def _refocus_with_mask(image_rgb, params, **kwargs):
+        res = orig_refocus(image_rgb, params, **kwargs)
+        mask = np.zeros(image_rgb.shape[:2], dtype=np.float32)
+        mask[10:36, 16:48] = 1.0
+        res.metadata["subject_locked"] = True
+        res.metadata["locked_subject_label"] = "person"
+        res.metadata["subject_mask"] = mask
+        return res
+
+    mock_pipeline.refocus = _refocus_with_mask  # type: ignore[method-assign]
+    r_res = client.post(
+        "/api/refocus",
+        json={"session_id": sid, "focus_x": 30, "focus_y": 20, "subject_lock": True},
+    )
+    assert r_res.status_code == 200
+    r_data = r_res.json()
+    assert r_data["subject_locked"] is True
+    assert r_data["locked_subject"] == "person"
+    assert r_data["subject_mask_b64"] is not None
+    assert _decode_data_uri_png(r_data["subject_mask_b64"]).shape == (48, 64, 3)
