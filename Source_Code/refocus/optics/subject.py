@@ -389,19 +389,27 @@ def refine_subject_matte(
         if np.any(core):
             d_core = d[core]
             d_med = float(np.median(d_core))
-            if anchor_depth is not None and abs(d_med - anchor_depth) > 0.08:
-                d_ref = float(anchor_depth)
+            if anchor_depth is not None and (d_med - anchor_depth) > 0.08:
+                # A closer foreground occluder (e.g., staircase wall) is inflating d_med above the
+                # clicked background subject — anchor strictly to anchor_depth to punch out occluder.
+                d_ref_back = float(anchor_depth)
+                d_ref_front = float(anchor_depth)
                 margin_back = 0.20
                 margin_front = 0.16
             else:
-                d_ref = float(anchor_depth) if anchor_depth is not None else d_med
-                upper_spread = max(0.0, float(np.percentile(d_core, 80)) - d_ref)
-                margin = min(0.28, max(0.20, 2.2 * upper_spread))
+                # Normal object click: use the object's median body depth as the back-floor anchor
+                # so clicking the front lip of an angled 3D object (e.g., coffee cup rim) never
+                # slices off its own interior/back rim, while distant background gaps behind
+                # handlebars/forks/spokes are still cleanly punched out.
+                d_ref_back = min(d_med, float(anchor_depth)) if anchor_depth is not None else d_med
+                d_ref_front = max(d_med, float(anchor_depth)) if anchor_depth is not None else d_med
+                upper_spread = max(0.0, float(np.percentile(d_core, 80)) - d_med)
+                margin = min(0.28, max(0.22, 2.2 * upper_spread))
                 margin_back = margin
                 margin_front = min(0.24, margin) if anchor_depth is not None else margin
 
-            d_floor = d_ref - margin_back
-            d_ceil = d_ref + margin_front
+            d_floor = d_ref_back - margin_back
+            d_ceil = d_ref_front + margin_front
             transition = 0.08
             keep_back = np.clip(
                 (d - np.float32(d_floor - transition)) / np.float32(transition), 0.0, 1.0

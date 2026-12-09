@@ -163,18 +163,26 @@ class OcclusionLayeredBokehRenderer:
 
         work_img, boost_val = apply_highlight_boost(img, params.highlight_boost)
 
-        # Suppress 1-pixel focal-plane cliff-crossing speckles:
-        # Where a blurred foreground edge (coc > +2 px) directly abuts a blurred background
-        # (coc < -2 px), anti-aliased depth interpolation can cross coc == 0 for a single pixel,
-        # stamping floating sharp dots onto thin chains/railings. Real in-focus silhouettes have
-        # either max <= 0 or min >= 0 and are completely unaffected.
+        # Suppress isolated 1-pixel focal-plane cliff-crossing speckles:
+        # Where a strongly blurred foreground edge (coc > +3 px) directly abuts a strongly
+        # blurred background (coc < -3 px), anti-aliased depth interpolation can cross coc == 0
+        # for a single thin strip/dot on chains or railings. Requiring <= 4 in-focus pixels in
+        # the 3x3 neighborhood guarantees real broad in-focus silhouettes are never touched.
         k3 = np.ones((3, 3), dtype=np.uint8)
         coc_min_3 = cv2.erode(coc, k3, borderType=cv2.BORDER_REPLICATE)
         coc_max_3 = cv2.dilate(coc, k3, borderType=cv2.BORDER_REPLICATE)
+        infocus_count_3 = cv2.boxFilter(
+            (np.abs(coc) < np.float32(1.0)).astype(np.float32),
+            ddepth=cv2.CV_32F,
+            ksize=(3, 3),
+            normalize=False,
+            borderType=cv2.BORDER_REPLICATE,
+        )
         cliff_crossing = (
-            (coc_min_3 < np.float32(-2.0))
-            & (coc_max_3 > np.float32(2.0))
+            (coc_min_3 < np.float32(-3.0))
+            & (coc_max_3 > np.float32(3.0))
             & (np.abs(coc) < np.float32(1.5))
+            & (infocus_count_3 <= np.float32(4.0))
         )
         if np.any(cliff_crossing):
             snapped = np.where(coc >= np.float32(0.0), coc_max_3, coc_min_3)
@@ -245,8 +253,10 @@ class OcclusionLayeredBokehRenderer:
                 f_valid = f_a > _EPS_ALPHA
                 safe_fa = np.where(f_valid, f_a, 1.0)[..., None]
                 extrap = np.where(f_valid[..., None], fill_blur[..., :3] / safe_fa, work_img)
+                # Blend smoothly into extrapolated disocclusion fill only where bg_alpha is missing
+                bg_cov = np.clip(bg_alpha, np.float32(0.0), np.float32(1.0))
                 bg_filled = (
-                    bg_norm * bg_alpha[..., None] + (1.0 - bg_alpha[..., None]) * extrap
+                    bg_norm * bg_cov[..., None] + (np.float32(1.0) - bg_cov[..., None]) * extrap
                 ).astype(np.float32)
             else:
                 bg_filled = bg_norm

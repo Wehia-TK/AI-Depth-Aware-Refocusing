@@ -4,28 +4,28 @@
 
 | Method | Guided | Bleeding (↓) | Halo Grad (↓) | Sharp Ratio | Focus PSNR (dB, ↑) | Focus SSIM (↑) | Blur-Depth ρ (↑) | Render (ms) |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Uniform Blur | Yes | 0.0499 | 0.1663 | 0.106 | 22.69 | 0.5979 | -0.011 | 7.9 |
-| Naive Depth Blur | Yes | 0.0217 | 0.0565 | 0.873 | 65.71 | 0.9809 | 0.675 | 97.5 |
-| Occlusion-Aware Layered (Ours) | Yes | 0.0238 | 0.0453 | 0.880 | 46.09 | 0.9638 | 0.624 | 330.7 |
-| Gather Bokeh (Fast) | Yes | 0.0240 | 0.0446 | 0.910 | 47.55 | 0.9800 | 0.641 | 448.0 |
+| Uniform Blur | Yes | 0.0496 | 0.1770 | 0.103 | 22.70 | 0.6053 | -0.008 | 8.2 |
+| Naive Depth Blur | Yes | 0.0211 | 0.0553 | 0.876 | 65.76 | 0.9832 | 0.680 | 100.2 |
+| Occlusion-Aware Layered (Ours) | Yes | 0.0251 | 0.0571 | 0.866 | 45.35 | 0.9668 | 0.631 | 366.5 |
+| Gather Bokeh (Fast) | Yes | 0.0207 | 0.0641 | 0.864 | 46.74 | 0.9793 | 0.643 | 151.9 |
 
 
 ## Synthetic Ground-Truth Scenes (3 Scenes × Near/Far, with Full-Reference GT DoF)
 
 | Method | Guided | Bleeding (↓) | Halo Grad (↓) | Sharp Ratio | Focus PSNR (dB, ↑) | Focus SSIM (↑) | Blur-Depth ρ (↑) | Render (ms) |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Uniform Blur | Yes | 0.0814 | 0.1849 | 0.015 | 20.31 | 0.5044 | -0.009 | 10.0 |
-| Naive Depth Blur | Yes | 0.0314 | 0.0689 | 0.914 | 85.18 | 0.9902 | 0.827 | 103.3 |
-| Occlusion-Aware Layered (Ours) | Yes | 0.0274 | 0.0410 | 0.930 | 63.14 | 0.9826 | 0.779 | 301.4 |
-| Gather Bokeh (Fast) | Yes | 0.0254 | 0.0389 | 0.930 | 59.03 | 0.9823 | 0.765 | 504.1 |
+| Uniform Blur | Yes | 0.0814 | 0.1849 | 0.015 | 20.31 | 0.5044 | -0.009 | 10.6 |
+| Naive Depth Blur | Yes | 0.0314 | 0.0689 | 0.914 | 85.18 | 0.9902 | 0.827 | 112.7 |
+| Occlusion-Aware Layered (Ours) | Yes | 0.0258 | 0.0418 | 0.926 | 60.34 | 0.9811 | 0.788 | 291.0 |
+| Gather Bokeh (Fast) | Yes | 0.0234 | 0.0740 | 0.901 | 46.93 | 0.9872 | 0.803 | 170.6 |
 
 
-## Real Photographs (5 Scenes × Near/Far, Depth Anything V2 Small CPU)
+## Real Photographs (5 Scenes × Near/Far, Depth Anything V2 Base CPU)
 
 | Method | Guided | Bleeding (↓) | Halo Grad (↓) | Sharp Ratio | Focus PSNR (dB, ↑) | Focus SSIM (↑) | Blur-Depth ρ (↑) | Render (ms) |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Uniform Blur | Yes | 0.0310 | 0.1551 | 0.160 | 24.13 | 0.6541 | -0.012 | 6.7 |
-| Naive Depth Blur | Yes | 0.0159 | 0.0491 | 0.848 | 54.03 | 0.9753 | 0.585 | 93.9 |
-| Occlusion-Aware Layered (Ours) | Yes | 0.0215 | 0.0479 | 0.850 | 35.87 | 0.9526 | 0.531 | 348.2 |
-| Gather Bokeh (Fast) | Yes | 0.0232 | 0.0480 | 0.897 | 40.66 | 0.9787 | 0.566 | 414.4 |
+| Uniform Blur | Yes | 0.0305 | 0.1723 | 0.155 | 24.14 | 0.6659 | -0.007 | 6.7 |
+| Naive Depth Blur | Yes | 0.0149 | 0.0472 | 0.854 | 54.11 | 0.9789 | 0.592 | 92.7 |
+| Occlusion-Aware Layered (Ours) | Yes | 0.0246 | 0.0663 | 0.830 | 36.36 | 0.9582 | 0.537 | 411.7 |
+| Gather Bokeh (Fast) | Yes | 0.0191 | 0.0582 | 0.842 | 46.62 | 0.9746 | 0.547 | 140.7 |
 
