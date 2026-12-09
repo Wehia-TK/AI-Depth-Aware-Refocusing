@@ -1,12 +1,12 @@
-"""Automated Demonstration Video Recorder for Topic 07 (TKT-10).
+"""Automated Demonstration Video Recorder for Topic 07 (TKT-10 / v2.0).
 
-Generates a polished 1280x720, 30 fps, ~100-second demonstration video (`Demo.mp4`)
+Generates a polished 1280x720, 30 fps, ~112-second demonstration video (`Demo.mp4`)
 showcasing the AI-Assisted Depth-Aware Image Refocusing pipeline:
-  1. 0:00-0:12  Title Card & 3-Step Optical Pipeline Overview
+  1. 0:00-0:12  Title Card & 3-Step Optical + AI Subject-Lock Pipeline Overview
   2. 0:12-0:36  Interactive Click-to-Focus Rack Focus (Motorcycle & Coffee scenes)
   3. 0:36-0:56  Aperture Sweep (f/11 -> f/1.4) & Bokeh Shape Showcase (Disk / Hex / Gaussian)
-  4. 0:56-1:24  Boundary Artifact Split-Screen Wipe + 3x Loupe & Guided Filter ON/OFF
-  5. 1:24-1:40  ApertureLab Web Studio Summary, CLI Reproducibility & Closing
+  4. 0:56-1:36  Boundary Artifact Split-Screen Wipe + 3x Loupe, Guided Filter ON/OFF & AI Subject Lock
+  5. 1:36-1:52  ApertureLab Web Studio Summary, CLI Reproducibility & Closing
 
 Uses OpenCV (`cv2.VideoWriter`) for frame encoding, Pillow for crisp anti-aliased
 studio typography, and optional `ffmpeg` H.264 (`yuv420p`) transcoding for universal
@@ -512,16 +512,16 @@ def build_title_frame(t_norm: float) -> np.ndarray:
         (
             "01",
             "Monocular Depth",
-            "Depth Anything V2 Small",
-            "Estimates normalized disparity d(x) in [0, 1]\nonce per photo (CPU-cached for fast refocus).",
+            "Depth Anything V2 Base",
+            "Estimates high-detail disparity d(x) in [0, 1]\nonce per photo (CPU-cached for fast refocus).",
             C_ACCENT,
             0.14,
         ),
         (
             "02",
-            "Guided Filter & Signed CoC",
-            "RGB-Aligned Thin-Lens Optics",
-            "He et al. guided filter aligns edges to RGB;\nsigned CoC r = A·(d - d_f) splits FG & BG.",
+            "Guided Filter & Lock",
+            "RGB Optics + Mask R-CNN/SlimSAM",
+            "He et al. guided filter snaps depth edges;\nHybrid AI lock keeps angled subjects sharp.",
             C_AMBER,
             0.34,
         ),
@@ -529,7 +529,7 @@ def build_title_frame(t_norm: float) -> np.ndarray:
             "03",
             "Occlusion-Aware Bokeh",
             "Layered Alpha Compositing",
-            "Front-to-back depth layers with Disk, Hex,\nor Gaussian PSF remove boundary halos.",
+            "Back-to-front depth layers with Disk, Hex,\nor Gaussian PSF remove boundary halos.",
             C_EMERALD,
             0.54,
         ),
@@ -616,7 +616,7 @@ def prepare_rack_focus_clip(
 ) -> RackFocusClipData:
     """Pre-render keyframes along Near -> Far sweep so 30fps playback is silky smooth."""
     img = load_image_rgb(image_path, max_side=640)
-    depth_res = pipeline.estimate_depth(img, cache_key=str(image_path), refine=True)
+    depth_res = pipeline.estimate_depth(img, cache_key=str(image_path), refine=True, guided_radius=5, guided_eps=2e-3)
     d_active = depth_res.active_depth
     depth_vis_u8 = to_u8(depth_to_colormap(d_active))
 
@@ -634,11 +634,13 @@ def prepare_rack_focus_clip(
             focus_depth=float(fd),
             aperture=1.15,
             max_blur_radius=max_blur,
-            focal_range=0.045,
+            focal_range=0.035,
             bokeh_shape="disk",
             num_layers=12,
             highlight_boost=0.35,
             use_guided_refinement=True,
+            guided_radius=5,
+            guided_eps=2e-3,
             method="occlusion_layered",
         )
         res = pipeline.refocus(img, params, depth_result=depth_res)
@@ -1051,7 +1053,7 @@ def prepare_comparison_data(pipeline: RefocusPipeline) -> ComparisonData:
     # 2. Guided filter ON vs OFF on real_03_fine_edges_chelsea
     cat_path = REPO_ROOT / "Assets" / "real" / "real_03_fine_edges_chelsea.jpg"
     cat_img = load_image_rgb(cat_path, max_side=640)
-    cat_depth = pipeline.estimate_depth(cat_img, cache_key=str(cat_path), refine=True, guided_radius=8, guided_eps=1e-3)
+    cat_depth = pipeline.estimate_depth(cat_img, cache_key=str(cat_path), refine=True, guided_radius=5, guided_eps=2e-3)
 
     p_off = FocusParams(
         focus_depth=0.86,
@@ -1061,6 +1063,8 @@ def prepare_comparison_data(pipeline: RefocusPipeline) -> ComparisonData:
         bokeh_shape="disk",
         num_layers=12,
         use_guided_refinement=False,
+        guided_radius=5,
+        guided_eps=2e-3,
         method="occlusion_layered",
     )
     p_on = FocusParams(
@@ -1071,6 +1075,8 @@ def prepare_comparison_data(pipeline: RefocusPipeline) -> ComparisonData:
         bokeh_shape="disk",
         num_layers=12,
         use_guided_refinement=True,
+        guided_radius=5,
+        guided_eps=2e-3,
         method="occlusion_layered",
     )
     res_off = pipeline.refocus(cat_img, p_off, depth_result=cat_depth)
@@ -1201,7 +1207,7 @@ def render_guided_ablation_frame(data: ComparisonData, t_norm: float, global_pro
     vp_x, vp_y, vp_w, vp_h = 20, 68, 820, 598
     draw_rounded_box(draw, (vp_x, vp_y, vp_x + vp_w, vp_y + vp_h), fill=C_BG_PANEL, outline=C_BORDER, radius=12)
     draw.text((vp_x + 16, vp_y + 12), "real_03_fine_edges_chelsea · Guided Depth Refinement Ablation", font=FONTS.get("bold", 17), fill=C_TEXT_PRIMARY)
-    draw.text((vp_x + 16, vp_y + 34), "RGB-Guided Filter (r=8, eps=1e-3) snaps blurry neural depth edges onto fine fur & ear silhouettes", font=FONTS.get("sans", 13), fill=C_TEXT_SECONDARY)
+    draw.text((vp_x + 16, vp_y + 34), "RGB-Guided Filter (r=5, eps=2e-3) snaps neural depth edges onto fine fur & ear silhouettes", font=FONTS.get("sans", 13), fill=C_TEXT_SECONDARY)
 
     img_box_x, img_box_y, img_box_w, img_box_h = vp_x + 14, vp_y + 60, vp_w - 28, vp_h - 74
     fit_off, (ox, oy, rw, rh) = fit_cover_or_contain(data.guided_off_img, img_box_w, img_box_h, contain=True, bg_color=(9, 11, 15))
@@ -1237,7 +1243,7 @@ def render_guided_ablation_frame(data: ComparisonData, t_norm: float, global_pro
         progress=global_progress,
         telemetry_items=[
             ("FILTER", "He et al. Fast Guided Filter", C_ACCENT),
-            ("PARAMS", "radius=8, eps=1e-3", C_AMBER),
+            ("PARAMS", "radius=5, eps=2e-3", C_AMBER),
             ("SCENE", "real_03_fine_edges_chelsea", C_TEXT_PRIMARY),
             ("METHOD", "occlusion_layered", C_EMERALD),
         ],
@@ -1245,8 +1251,156 @@ def render_guided_ablation_frame(data: ComparisonData, t_norm: float, global_pro
     return np.asarray(canvas, dtype=np.uint8)
 
 
+@dataclass
+class SubjectLockDemoData:
+    pure_depth_u8: np.ndarray
+    locked_u8: np.ndarray
+    mask_overlay_u8: np.ndarray
+    click_xy: tuple[int, int]
+    loupe_center: tuple[int, int]
+    locked_label: str
+    img_shape: tuple[int, int]
+
+
+def prepare_subject_lock_demo_data(pipeline: RefocusPipeline) -> SubjectLockDemoData:
+    """Pre-render Pure Depth-Plane Focus vs Hybrid Mask R-CNN + SlimSAM AI Subject Lock."""
+    moto_path = REPO_ROOT / "Assets" / "real" / "real_04_perspective_motorcycle.jpg"
+    img = load_image_rgb(moto_path, max_side=640)
+    h, w = img.shape[:2]
+    depth_res = pipeline.estimate_depth(
+        img,
+        cache_key=f"demo_subject_{moto_path.stem}_{w}x{h}",
+        refine=True,
+        guided_radius=5,
+        guided_eps=2e-3,
+    )
+    seg_res = pipeline.segment_subjects(img, cache_key=f"demo_subject_{moto_path.stem}_{w}x{h}")
+
+    click_xy = (int(round(w * 0.526)), int(round(h * 0.58)))  # Engine / motorcycle center
+    common = dict(
+        focus_point=click_xy,
+        aperture=1.0,
+        max_blur_radius=24.0,
+        focal_range=0.025,
+        bokeh_shape="disk",
+        num_layers=12,
+        use_guided_refinement=True,
+        guided_radius=5,
+        guided_eps=2e-3,
+        method="occlusion_layered",
+    )
+    res_pure = pipeline.refocus(
+        img,
+        FocusParams(**common, subject_lock=False),
+        depth_result=depth_res,
+    )
+    res_lock = pipeline.refocus(
+        img,
+        FocusParams(**common, subject_lock=True),
+        depth_result=depth_res,
+        segmentation_result=seg_res,
+    )
+
+    subj_mask = res_lock.metadata.get("subject_mask")
+    if isinstance(subj_mask, np.ndarray):
+        alpha = np.clip(subj_mask, 0.0, 1.0)[..., None]
+        dimmed = img * 0.34
+        cyan = np.array([0.10, 0.78, 0.98], dtype=np.float32)
+        vis = dimmed * (1.0 - alpha) + (img * 0.70 + cyan * 0.30) * alpha
+        bin_u8 = (alpha[..., 0] >= 0.5).astype(np.uint8)
+        edge = cv2.morphologyEx(bin_u8, cv2.MORPH_GRADIENT, np.ones((3, 3), dtype=np.uint8)) > 0
+        vis[edge] = np.array([0.22, 0.88, 1.0], dtype=np.float32)
+        mask_overlay_u8 = to_u8(vis)
+    else:
+        mask_overlay_u8 = to_u8(img)
+
+    # Loupe anchored on handlebars / front forks where depth-gated hole punch blurs background gaps
+    loupe_center = (int(round(w * 0.62)), int(round(h * 0.38)))
+    locked_label = str(res_lock.metadata.get("locked_subject_label") or "motorcycle")
+
+    return SubjectLockDemoData(
+        pure_depth_u8=to_u8(res_pure.image_rgb),
+        locked_u8=to_u8(res_lock.image_rgb),
+        mask_overlay_u8=mask_overlay_u8,
+        click_xy=click_xy,
+        loupe_center=loupe_center,
+        locked_label=locked_label,
+        img_shape=(h, w),
+    )
+
+
+def render_subject_lock_frame(data: SubjectLockDemoData, t_norm: float, global_progress: float) -> np.ndarray:
+    """Act 4C: Animated split wipe comparing Pure Depth Plane vs AI Subject Focus Lock."""
+    wipe_u = 0.5 + 0.36 * math.sin(2.0 * math.pi * (t_norm - 0.14))
+    wipe_u = max(0.14, min(0.86, wipe_u))
+
+    canvas = new_studio_canvas()
+    draw = ImageDraw.Draw(canvas)
+
+    vp_x, vp_y, vp_w, vp_h = 20, 68, 820, 598
+    draw_rounded_box(draw, (vp_x, vp_y, vp_x + vp_w, vp_y + vp_h), fill=C_BG_PANEL, outline=C_BORDER, radius=12)
+    draw.text((vp_x + 16, vp_y + 12), "real_04_perspective_motorcycle · Hybrid AI Subject Focus Lock", font=FONTS.get("bold", 17), fill=C_TEXT_PRIMARY)
+    draw.text((vp_x + 16, vp_y + 34), "Mask R-CNN + SlimSAM locks entire angled subject while depth-gated hole punch blurs handlebar & fork gaps", font=FONTS.get("sans", 13), fill=C_TEXT_SECONDARY)
+
+    img_box_x, img_box_y, img_box_w, img_box_h = vp_x + 14, vp_y + 60, vp_w - 28, vp_h - 74
+    fit_pure, (ox, oy, rw, rh) = fit_cover_or_contain(data.pure_depth_u8, img_box_w, img_box_h, contain=True, bg_color=(9, 11, 15))
+    fit_lock, _ = fit_cover_or_contain(data.locked_u8, img_box_w, img_box_h, contain=True, bg_color=(9, 11, 15))
+
+    split_px = int(ox + rw * wipe_u)
+    comp = fit_lock.copy()
+    comp[:, :split_px] = fit_pure[:, :split_px]
+    canvas.paste(Image.fromarray(comp), (img_box_x, img_box_y))
+
+    div_x = img_box_x + split_px
+    draw.line((div_x, img_box_y, div_x, img_box_y + img_box_h), fill=C_WHITE, width=3)
+    draw_pill(draw, img_box_x + 14, img_box_y + 14, "PURE DEPTH PLANE", fill=(24, 16, 22), outline=C_ROSE, text_color=C_ROSE, font_style="mono_bold", font_size=13)
+    draw_pill(draw, img_box_x + img_box_w - 236, img_box_y + 14, "AI SUBJECT LOCK (OURS)", fill=(14, 28, 22), outline=C_EMERALD, text_color=C_EMERALD, font_style="mono_bold", font_size=13)
+
+    # Mark click reticle and handlebar/fork loupe box
+    ih, iw = data.img_shape
+    rx = img_box_x + ox + int(data.click_xy[0] / iw * rw)
+    ry = img_box_y + oy + int(data.click_xy[1] / ih * rh)
+    draw_reticle(draw, rx, ry, color=C_ACCENT, label=f"Locked: {data.locked_label}")
+
+    crop_w, crop_h = 150, 102
+    lx, ly = data.loupe_center
+    bx0 = img_box_x + ox + int(max(0, lx - crop_w // 2) / iw * rw)
+    by0 = img_box_y + oy + int(max(0, ly - crop_h // 2) / ih * rh)
+    bx1 = img_box_x + ox + int(min(iw, lx + crop_w // 2) / iw * rw)
+    by1 = img_box_y + oy + int(min(ih, ly + crop_h // 2) / ih * rh)
+    draw.rectangle((bx0, by0, bx1, by1), outline=C_AMBER, width=2)
+
+    # Right column: Top = Cyan Subject Mask + Hole Punch; Bottom = 3x Handlebar/Fork Loupe
+    ins_x, ins_w = 858, 402
+    draw_rounded_box(draw, (ins_x, 68, ins_x + ins_w, 360), fill=C_BG_PANEL, outline=C_ACCENT, radius=12, width=2)
+    draw.text((ins_x + 14, 78), "SUBJECT MASK + DEPTH-GATED HOLE PUNCH", font=FONTS.get("mono_bold", 12), fill=C_ACCENT)
+    draw.text((ins_x + 14, 96), "Enclosed background gaps between forks & spokes stay blurred", font=FONTS.get("sans", 12), fill=C_TEXT_SECONDARY)
+    m_fit, _ = fit_cover_or_contain(data.mask_overlay_u8, ins_w - 28, 228, contain=True, bg_color=(9, 11, 15))
+    canvas.paste(Image.fromarray(m_fit), (ins_x + 14, 120))
+
+    draw_rounded_box(draw, (ins_x, 374, ins_x + ins_w, 666), fill=C_BG_PANEL, outline=C_EMERALD, radius=12, width=2)
+    draw.text((ins_x + 14, 384), "3x HANDLEBAR & FORK GAP LOUPE (LOCKED)", font=FONTS.get("mono_bold", 12), fill=C_EMERALD)
+    draw.text((ins_x + 14, 402), "Handlebars & mirror stay crisp · Shelf gap cleanly defocused", font=FONTS.get("sans", 12), fill=C_TEXT_SECONDARY)
+    patch = extract_zoom_crop(data.locked_u8, data.loupe_center, crop_w, crop_h, ins_w - 28, 228)
+    canvas.paste(Image.fromarray(patch), (ins_x + 14, 426))
+
+    draw_studio_chrome(
+        draw,
+        section_tag="03 · SUBJECT LOCK",
+        section_title="Hybrid Mask R-CNN + SlimSAM Focus Lock",
+        progress=global_progress,
+        telemetry_items=[
+            ("LOCKED", data.locked_label.upper(), C_EMERALD),
+            ("REFINER", "SlimSAM + RGB Matting", C_ACCENT),
+            ("HOLE_PUNCH", "Depth-Gated ON", C_AMBER),
+            ("METHOD", "occlusion_layered", C_EMERALD),
+        ],
+    )
+    return np.asarray(canvas, dtype=np.uint8)
+
+
 def build_summary_frame(t_norm: float, global_progress: float) -> np.ndarray:
-    """Act 5 (1:24-1:40): Interactive Web Studio summary, CLI reproducibility & closing."""
+    """Act 5 (1:36-1:52): Interactive Web Studio summary, CLI reproducibility & closing."""
     canvas = new_studio_canvas()
     draw = ImageDraw.Draw(canvas)
 
@@ -1254,7 +1408,7 @@ def build_summary_frame(t_norm: float, global_progress: float) -> np.ndarray:
     draw.text((64, 76), "ApertureLab · Complete Reproducible System", font=FONTS.get("bold", 34), fill=C_TEXT_PRIMARY)
     draw.text(
         (64, 122),
-        "Interactive FastAPI + Canvas Web Studio, 4 Refocusing Renderers, and Automated 8-Scene Evaluation Suite",
+        "Interactive FastAPI + Canvas Web Studio, Hybrid AI Subject Lock, and Automated 8-Scene Evaluation Suite",
         font=FONTS.get("sans", 17),
         fill=C_TEXT_SECONDARY,
     )
@@ -1265,11 +1419,11 @@ def build_summary_frame(t_norm: float, global_progress: float) -> np.ndarray:
     draw_pill(draw, lx + 20, ly + 20, "INTERACTIVE WEB STUDIO", fill=C_ACCENT_DIM, outline=C_ACCENT, text_color=C_ACCENT, font_style="mono_bold", font_size=12)
 
     features = [
-        ("Click-to-Focus Canvas", "Click any pixel to sample disparity and refocus instantly"),
+        ("Click-to-Focus + AI Subject Lock", "Lock whole angled objects with Mask R-CNN + SlimSAM hole punch"),
         ("Draggable Split Comparator", "Compare Original / Uniform Blur against Occlusion-Aware Bokeh"),
         ("2x2 Method Comparison Grid", "Inspect Uniform, Naive, Layered, and Gather Bokeh side-by-side"),
         ("3x Boundary Magnifier Loupe", "Pixel-level inspection of foreground/background edge halos"),
-        ("Optical Maps Inspector", "Toggle Raw Depth, RGB-Guided Depth, and Signed CoC heatmaps"),
+        ("Optical Maps & Depth Switcher", "Toggle Raw/Guided Depth, Signed CoC, Subject Mask & V2 Base/Small"),
         ("One-Click PNG Export", "Download full-resolution refocused renders with live telemetry"),
     ]
     fy = ly + 68
@@ -1285,8 +1439,8 @@ def build_summary_frame(t_norm: float, global_progress: float) -> np.ndarray:
     draw_pill(draw, rx + 20, ry + 20, "REPRODUCIBLE CLI WORKFLOW", fill=C_BG_ELEVATED, outline=C_AMBER, text_color=C_AMBER, font_style="mono_bold", font_size=12)
 
     cmds = [
-        ("1. Launch Interactive Web Studio (http://127.0.0.1:8000)", "python Source_Code/app/server.py"),
-        ("2. Run Quantitative 8-Scene Evaluation & Figures", "python Source_Code/eval/run_benchmark.py"),
+        ("1. Launch Interactive Web Studio (http://127.0.0.1:8000)", "python Source_Code/run_app.py"),
+        ("2. Run Quantitative 8-Scene Evaluation & Figures", "python Source_Code/tools/run_experiments.py"),
         ("3. Regenerate This 720p Demonstration Video", "python Source_Code/tools/record_demo.py"),
         ("4. Run Automated Unit & Pipeline Verification", "pytest Source_Code/tests -q"),
     ]
@@ -1300,9 +1454,9 @@ def build_summary_frame(t_norm: float, global_progress: float) -> np.ndarray:
     # Closing badge inside right card
     draw_rounded_box(draw, (rx + 22, ry + rh - 68, rx + rw - 22, ry + rh - 20), fill=(14, 28, 22), outline=C_EMERALD, radius=10)
     draw.text(
-        (rx + 38, ry + rh - 52),
-        "CPU-First  ·  Depth Anything V2 Small  ·  OpenCV + FastAPI",
-        font=FONTS.get("mono_bold", 14),
+        (rx + 34, ry + rh - 52),
+        "CPU-First · Depth Anything V2 Base · Mask R-CNN + SlimSAM",
+        font=FONTS.get("mono_bold", 13),
         fill=C_EMERALD,
     )
 
@@ -1334,8 +1488,8 @@ def build_summary_frame(t_norm: float, global_progress: float) -> np.ndarray:
 def generate_demo_video(output_path: Path, fps: int = DEFAULT_FPS, use_ffmpeg: bool = True) -> dict[str, float | int | str]:
     """Render all 5 acts into `output_path` and verify output metadata via cv2.VideoCapture."""
     t_start = time.perf_counter()
-    print(f"[TKT-10] Initializing RefocusPipeline on CPU for {output_path} ({WIDTH}x{HEIGHT} @ {fps} fps)...")
-    pipeline = RefocusPipeline(device="cpu")
+    print(f"[TKT-10] Initializing RefocusPipeline (v2-base) on CPU for {output_path} ({WIDTH}x{HEIGHT} @ {fps} fps)...")
+    pipeline = RefocusPipeline(model_key="v2-base", device="cpu")
 
     # 1. Pre-render optical keyframes once (fast on CPU due to depth caching)
     print("[TKT-10] Pre-rendering Act 2A keyframes: real_04_perspective_motorcycle.jpg ...")
@@ -1372,7 +1526,10 @@ def generate_demo_video(output_path: Path, fps: int = DEFAULT_FPS, use_ffmpeg: b
     print("[TKT-10] Pre-rendering Act 4 comparisons: syn_01_layered_cards & real_03_fine_edges_chelsea ...")
     comp_data = prepare_comparison_data(pipeline)
 
-    # Timeline durations (seconds) — total 100.0 seconds
+    print("[TKT-10] Pre-rendering Act 4C AI Subject Focus Lock showcase: real_04_perspective_motorcycle.jpg ...")
+    subject_data = prepare_subject_lock_demo_data(pipeline)
+
+    # Timeline durations (seconds) — total 112.0 seconds (within 60-180s course guideline)
     trans_frames = int(round(0.40 * fps))  # 12 frames per smooth cross-fade
     dur_act1 = 12.0
     dur_act2a = 12.0
@@ -1382,11 +1539,23 @@ def generate_demo_video(output_path: Path, fps: int = DEFAULT_FPS, use_ffmpeg: b
     dur_act4a_uniform = 6.0
     dur_act4a_naive = 12.0
     dur_act4b_guided = 10.0
+    dur_act4c_subject = 12.0
     dur_act5 = 16.0
 
     total_target_frames = int(
         round(
-            (dur_act1 + dur_act2a + dur_act2b + dur_act3a + dur_act3b + dur_act4a_uniform + dur_act4a_naive + dur_act4b_guided + dur_act5)
+            (
+                dur_act1
+                + dur_act2a
+                + dur_act2b
+                + dur_act3a
+                + dur_act3b
+                + dur_act4a_uniform
+                + dur_act4a_naive
+                + dur_act4b_guided
+                + dur_act4c_subject
+                + dur_act5
+            )
             * fps
         )
     )
@@ -1464,7 +1633,9 @@ def generate_demo_video(output_path: Path, fps: int = DEFAULT_FPS, use_ffmpeg: b
     )
     # Act 4B: 1:14-1:24 (Guided Filter ON vs OFF)
     emit_segment(int(round(dur_act4b_guided * fps)), lambda _i, t, p: render_guided_ablation_frame(comp_data, t, p))
-    # Act 5: 1:24-1:40 (Summary & Reproducibility)
+    # Act 4C: 1:24-1:36 (Hybrid AI Subject Focus Lock)
+    emit_segment(int(round(dur_act4c_subject * fps)), lambda _i, t, p: render_subject_lock_frame(subject_data, t, p))
+    # Act 5: 1:36-1:52 (Summary & Reproducibility)
     emit_segment(int(round(dur_act5 * fps)), lambda _i, t, p: build_summary_frame(t, p))
 
     writer.close()
