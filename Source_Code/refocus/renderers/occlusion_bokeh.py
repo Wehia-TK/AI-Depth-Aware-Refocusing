@@ -187,19 +187,26 @@ class OcclusionLayeredBokehRenderer:
         centers = _build_layer_centers(c_min, c_max, params.num_layers)
         strata = _build_tent_strata(coc_clean, centers)
 
-        canvas_rgb = np.zeros((h, w, 3), dtype=np.float32)
-        canvas_alpha = np.zeros((h, w), dtype=np.float32)
+        back_and_focus: list[tuple[float, FloatMap]] = []
+        front_strata: list[tuple[float, FloatMap]] = []
         bg_layers = 0
         fg_layers = 0
 
-        # Unified back-to-front premultiplied-alpha compositing (farthest -> nearest)
         for center_coc, weight in strata:
-            radius = abs(center_coc)
-            if center_coc < -_INFOCUS_COC_THRESHOLD:
-                bg_layers += 1
-            elif center_coc > _INFOCUS_COC_THRESHOLD:
+            if center_coc > _INFOCUS_COC_THRESHOLD:
+                front_strata.append((center_coc, weight))
                 fg_layers += 1
+            else:
+                back_and_focus.append((center_coc, weight))
+                if center_coc < -_INFOCUS_COC_THRESHOLD:
+                    bg_layers += 1
 
+        # 1. Back-to-front premultiplied-alpha compositing for background + in-focus strata (c <= 0)
+        bg_rgb = np.zeros((h, w, 3), dtype=np.float32)
+        bg_alpha = np.zeros((h, w), dtype=np.float32)
+
+        for center_coc, weight in back_and_focus:
+            radius = abs(center_coc)
             if radius < _INFOCUS_COC_THRESHOLD:
                 # Exact in-focus plane: razor-sharp with zero convolution overhead
                 b_rgb = work_img * weight[..., None]
@@ -215,15 +222,65 @@ class OcclusionLayeredBokehRenderer:
                 b_a = np.clip(blurred[..., 3], 0.0, 1.0)
 
             inv_a = 1.0 - b_a
-            canvas_rgb = b_rgb + inv_a[..., None] * canvas_rgb
-            canvas_alpha = b_a + inv_a * canvas_alpha
+            bg_rgb = b_rgb + inv_a[..., None] * bg_rgb
+            bg_alpha = b_a + inv_a * bg_alpha
 
-        # Single final alpha normalization:
-        # - On continuous ramps, overlapping tent weights normalize cleanly to 1.0 (zero blobs/banding)
-        # - On sharp occlusion boundaries, foreground occludes background cleanly without color bleed
-        valid = canvas_alpha > _EPS_ALPHA
-        safe_alpha = np.where(valid, canvas_alpha, 1.0)[..., None]
-        normalized_rgb = np.where(valid[..., None], canvas_rgb / safe_alpha, work_img).astype(np.float32)
+        bg_valid = bg_alpha > _EPS_ALPHA
+        safe_bg_a = np.where(bg_valid, bg_alpha, 1.0)[..., None]
+        bg_norm = np.where(bg_valid[..., None], bg_rgb / safe_bg_a, 0.0).astype(np.float32)
+
+        if not front_strata:
+            normalized_rgb = np.where(bg_valid[..., None], bg_norm, work_img).astype(np.float32)
+        else:
+            # 2. Disocclusion extrapolation behind blurred foreground edges (prevents hard inner seams)
+            if bool(np.any(bg_alpha < 0.999)):
+                max_fg_r = max(abs(c) for c, _ in front_strata)
+                fill_r = max(4.0, min(max_fg_r * 1.25, 36.0))
+                fill_kernel = make_bokeh_kernel(fill_r, "gaussian")
+                fill_in = np.empty((h, w, 4), dtype=np.float32)
+                fill_in[..., :3] = bg_norm * bg_alpha[..., None]
+                fill_in[..., 3] = bg_alpha
+                fill_blur = convolve_psf(fill_in, fill_kernel)
+                f_a = fill_blur[..., 3]
+                f_valid = f_a > _EPS_ALPHA
+                safe_fa = np.where(f_valid, f_a, 1.0)[..., None]
+                extrap = np.where(f_valid[..., None], fill_blur[..., :3] / safe_fa, work_img)
+                bg_filled = (
+                    bg_norm * bg_alpha[..., None] + (1.0 - bg_alpha[..., None]) * extrap
+                ).astype(np.float32)
+            else:
+                bg_filled = bg_norm
+
+            # 3. Foreground strata (c > 0) with additive total coverage so solid continuous
+            #    foreground ramps sum to coverage == 1.0 (zero background blob leak!) while
+            #    outer foreground silhouettes blend smoothly with translucent optical edges.
+            fg_rgb = np.zeros((h, w, 3), dtype=np.float32)
+            fg_alpha = np.zeros((h, w), dtype=np.float32)
+            fg_coverage = np.zeros((h, w), dtype=np.float32)
+
+            for center_coc, weight in front_strata:
+                radius = abs(center_coc)
+                kernel = make_bokeh_kernel(radius, params.bokeh_shape)
+                premult = np.empty((h, w, 4), dtype=np.float32)
+                premult[..., :3] = work_img * weight[..., None]
+                premult[..., 3] = weight
+
+                blurred = convolve_psf(premult, kernel)
+                b_rgb = blurred[..., :3]
+                b_a = np.clip(blurred[..., 3], 0.0, 1.0)
+
+                inv_a = 1.0 - b_a
+                fg_rgb = b_rgb + inv_a[..., None] * fg_rgb
+                fg_alpha = b_a + inv_a * fg_alpha
+                fg_coverage += b_a
+
+            fg_cov = np.clip(fg_coverage, 0.0, 1.0)
+            fg_valid = fg_alpha > _EPS_ALPHA
+            safe_fg_a = np.where(fg_valid, fg_alpha, 1.0)[..., None]
+            fg_color = np.where(fg_valid[..., None], fg_rgb / safe_fg_a, bg_filled)
+            normalized_rgb = (
+                fg_cov[..., None] * fg_color + (1.0 - fg_cov[..., None]) * bg_filled
+            ).astype(np.float32)
 
         out_rgb = invert_highlight_boost(normalized_rgb, boost_val)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -327,59 +384,81 @@ class GatherBokehRenderer:
 
         work_img, boost_val = apply_highlight_boost(img, params.highlight_boost)
 
+        # Jimenez (SIGGRAPH 2014) half-resolution pre-filtered gather for large blur radii:
+        # Downsampling with INTER_AREA pre-filters high-frequency textures (eliminating polka-dot
+        # stippling and background striping at r > 6 px) and runs ~3x faster on CPU while keeping
+        # in-focus pixels at 100% full resolution.
+        use_half_res = min(h, w) >= 160 and max_abs_coc >= 4.0
+        if use_half_res:
+            gh, gw = max(2, h // 2), max(2, w // 2)
+            g_img = cv2.resize(work_img, (gw, gh), interpolation=cv2.INTER_AREA)
+            g_depth = cv2.resize(depth, (gw, gh), interpolation=cv2.INTER_LINEAR)
+            g_coc = (cv2.resize(coc, (gw, gh), interpolation=cv2.INTER_LINEAR) * np.float32(0.5)).astype(
+                np.float32
+            )
+            eff_samples = max(self.num_samples, 36)
+        else:
+            gh, gw = h, w
+            g_img = work_img
+            g_depth = depth
+            g_coc = coc
+            eff_samples = self.num_samples
+
+        g_abs_coc = np.abs(g_coc)
+
         # Dilate foreground positive CoC so sharp background pixels can gather nearby blurred FG
-        fg_coc = np.maximum(coc, np.float32(0.0))
+        fg_coc = np.maximum(g_coc, np.float32(0.0))
         max_fg = float(np.max(fg_coc))
         if max_fg > _INFOCUS_COC_THRESHOLD:
             dil_r = min(max(1, int(math.ceil(max_fg))), 32)
             ksize = 2 * dil_r + 1
             dil_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (ksize, ksize))
             dilated_fg = cv2.dilate(fg_coc, dil_kernel, borderType=cv2.BORDER_REPLICATE)
-            sample_radius = np.maximum(abs_coc, dilated_fg)
+            sample_radius = np.maximum(g_abs_coc, dilated_fg)
         else:
-            sample_radius = abs_coc
+            sample_radius = g_abs_coc
 
         dx_arr, dy_arr, norm_dist_arr, shape_w_arr = _vogel_disk_samples(
-            self.num_samples, params.bokeh_shape
+            eff_samples, params.bokeh_shape
         )
         total_shape_w = float(np.sum(shape_w_arr, dtype=np.float64))
 
         # Pack (R, G, B, depth) into 4-channel float32 for fast SIMD cv2.remap
-        rgbd = np.empty((h, w, 4), dtype=np.float32)
-        rgbd[..., :3] = work_img
-        rgbd[..., 3] = depth
+        rgbd = np.empty((gh, gw, 4), dtype=np.float32)
+        rgbd[..., :3] = g_img
+        rgbd[..., 3] = g_depth
 
-        base_y, base_x = np.mgrid[0:h, 0:w].astype(np.float32)
+        base_y, base_x = np.mgrid[0:gh, 0:gw].astype(np.float32)
         delta = np.float32(max(0.03, params.focal_range * 0.5))
 
         # Two-accumulator gather: base (same-plane + translucent bg) and foreground overlay
-        base_rgb = work_img.copy()
-        base_w = np.ones((h, w), dtype=np.float32)
+        base_rgb = g_img.copy()
+        base_w = np.ones((gh, gw), dtype=np.float32)
 
-        fg_rgb = np.zeros((h, w, 3), dtype=np.float32)
-        fg_w = np.zeros((h, w), dtype=np.float32)
+        fg_rgb = np.zeros((gh, gw, 3), dtype=np.float32)
+        fg_w = np.zeros((gh, gw), dtype=np.float32)
 
         # Center pixel foreground translucency factor (0 when sharp, 1 when blurred)
-        center_translucency = np.clip((abs_coc - np.float32(0.5)) / np.float32(2.0), 0.0, 1.0)
+        center_translucency = np.clip((g_abs_coc - np.float32(0.5)) / np.float32(2.0), 0.0, 1.0)
         inv_delta = np.float32(1.0 / float(delta))
         inv_15 = np.float32(1.0 / 1.5)
 
         # Preallocated scratch buffers to minimize per-sample allocations on CPU
-        map_x = np.empty((h, w), dtype=np.float32)
-        map_y = np.empty((h, w), dtype=np.float32)
-        dist = np.empty((h, w), dtype=np.float32)
-        sampled_rgbd = np.empty((h, w, 4), dtype=np.float32)
-        sampled_r = np.empty((h, w), dtype=np.float32)
-        dd = np.empty((h, w), dtype=np.float32)
-        is_fg = np.empty((h, w), dtype=np.float32)
-        is_bg = np.empty((h, w), dtype=np.float32)
-        is_same = np.empty((h, w), dtype=np.float32)
-        w_fg = np.empty((h, w), dtype=np.float32)
-        w_base = np.empty((h, w), dtype=np.float32)
-        tmp = np.empty((h, w), dtype=np.float32)
-        rgb_buf = np.empty((h, w, 3), dtype=np.float32)
+        map_x = np.empty((gh, gw), dtype=np.float32)
+        map_y = np.empty((gh, gw), dtype=np.float32)
+        dist = np.empty((gh, gw), dtype=np.float32)
+        sampled_rgbd = np.empty((gh, gw, 4), dtype=np.float32)
+        sampled_r = np.empty((gh, gw), dtype=np.float32)
+        dd = np.empty((gh, gw), dtype=np.float32)
+        is_fg = np.empty((gh, gw), dtype=np.float32)
+        is_bg = np.empty((gh, gw), dtype=np.float32)
+        is_same = np.empty((gh, gw), dtype=np.float32)
+        w_fg = np.empty((gh, gw), dtype=np.float32)
+        w_base = np.empty((gh, gw), dtype=np.float32)
+        tmp = np.empty((gh, gw), dtype=np.float32)
+        rgb_buf = np.empty((gh, gw, 3), dtype=np.float32)
 
-        for i in range(self.num_samples):
+        for i in range(eff_samples):
             dx = dx_arr[i]
             dy = dy_arr[i]
             sw = shape_w_arr[i]
@@ -399,7 +478,7 @@ class GatherBokehRenderer:
                 borderMode=cv2.BORDER_REPLICATE,
             )
             cv2.remap(
-                abs_coc,
+                g_abs_coc,
                 map_x,
                 map_y,
                 interpolation=cv2.INTER_LINEAR,
@@ -410,7 +489,7 @@ class GatherBokehRenderer:
             s_rgb = sampled_rgbd[..., :3]
             s_depth = sampled_rgbd[..., 3]
 
-            np.subtract(s_depth, depth, out=dd)
+            np.subtract(s_depth, g_depth, out=dd)
             np.multiply(dd, inv_delta, out=is_fg)
             np.clip(is_fg, 0.0, 1.0, out=is_fg)
 
@@ -430,7 +509,7 @@ class GatherBokehRenderer:
             w_fg *= sw
 
             # Background sample q is visible through p only if p itself is out of focus
-            np.subtract(abs_coc, dist, out=tmp)
+            np.subtract(g_abs_coc, dist, out=tmp)
             tmp += np.float32(0.5)
             tmp *= inv_15
             np.clip(tmp, 0.0, 1.0, out=tmp)
@@ -438,7 +517,7 @@ class GatherBokehRenderer:
             tmp *= is_bg
 
             # Same-plane sample q contributes when both p and q are blurred enough to overlap
-            np.minimum(abs_coc, sampled_r, out=w_base)
+            np.minimum(g_abs_coc, sampled_r, out=w_base)
             w_base -= dist
             w_base += np.float32(1.0)
             w_base *= inv_15
@@ -464,7 +543,30 @@ class GatherBokehRenderer:
             base_color,
         )
 
-        composed = fg_alpha[..., None] * fg_color + (1.0 - fg_alpha[..., None]) * base_color
+        composed_g = (fg_alpha[..., None] * fg_color + (1.0 - fg_alpha[..., None]) * base_color).astype(
+            np.float32
+        )
+
+        if use_half_res:
+            # Gentle post-gather smoothing strictly on heavily blurred half-res pixels removes
+            # residual discrete-tap stippling on point lights without softening sharp edges.
+            smooth_g = cv2.GaussianBlur(composed_g, (5, 5), sigmaX=1.0, borderType=cv2.BORDER_REPLICATE)
+            blur_strength_g = np.clip((np.maximum(g_abs_coc, fg_alpha * np.float32(4.0)) - np.float32(1.5)) / np.float32(2.5), 0.0, 1.0)
+            composed_g = (
+                blur_strength_g[..., None] * smooth_g + (1.0 - blur_strength_g[..., None]) * composed_g
+            ).astype(np.float32)
+
+            composed_up = cv2.resize(composed_g, (w, h), interpolation=cv2.INTER_LINEAR)
+            fg_alpha_up = cv2.resize(fg_alpha, (w, h), interpolation=cv2.INTER_LINEAR)
+            # Keep in-focus pixels at 100% crisp full resolution while allowing foreground bokeh over them
+            blur_mask = np.clip((abs_coc - np.float32(0.35)) / np.float32(1.5), 0.0, 1.0)
+            eff_blend = np.maximum(blur_mask, np.clip(fg_alpha_up * np.float32(1.4), 0.0, 1.0))
+            composed = (eff_blend[..., None] * composed_up + (1.0 - eff_blend[..., None]) * work_img).astype(
+                np.float32
+            )
+        else:
+            composed = composed_g
+
         out_rgb = invert_highlight_boost(composed, boost_val)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 

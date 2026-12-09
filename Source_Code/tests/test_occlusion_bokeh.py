@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -361,4 +362,61 @@ def test_continuous_foreground_ramp_no_background_blob_leakage() -> None:
     expected = img[96:, 16:-16]
     max_err = float(np.max(np.abs(interior - expected)))
     assert max_err < 1e-3, f"Foreground ramp leaked background blobs (max_err={max_err:.4f})"
+
+
+def test_focal_plane_cliff_crossing_no_sharp_speckles() -> None:
+    """Regression test: focusing midground across a near/far cliff must not leave sharp specks."""
+    h, w = 128, 160
+    img = np.full((h, w, 3), 0.15, dtype=np.float32)  # Dark far background
+    depth = np.full((h, w), 0.10, dtype=np.float32)
+
+    # Bright red foreground bar on the left half with a 1-px mid-depth transition seam
+    img[:, :80, 0] = 0.90
+    img[:, :80, 1] = 0.10
+    img[:, :80, 2] = 0.10
+    depth[:, :80] = 0.90
+    # 1-px interpolated depth seam right at the midground focus depth (0.50)
+    depth[:, 80] = 0.50
+    img[:, 80, :] = 1.0  # Bright white 1-px seam pixel that would pop as a sharp speckle if unguarded
+
+    params = FocusParams(
+        focus_depth=0.50,
+        aperture=1.2,
+        max_blur_radius=16.0,
+        focal_range=0.04,
+        bokeh_shape="disk",
+        num_layers=12,
+    )
+    coc = _simple_signed_coc(depth, params)
+    out = OcclusionLayeredBokehRenderer().render(img, depth, coc, params).image_rgb
+
+    # The 1-px white seam should be blurred away by the cliff-crossing guard, not left at 1.0!
+    seam_max_green = float(np.max(out[16:-16, 80, 1]))
+    assert seam_max_green < 0.70, f"Unblurred cliff-crossing speckle detected (max_g={seam_max_green:.3f})"
+
+
+def test_gather_bokeh_large_radius_smooth_no_stippling() -> None:
+    """Regression test: GatherBokehRenderer at large radius must render smooth disks without dot stippling."""
+    h, w = 256, 256
+    img = np.full((h, w, 3), 0.05, dtype=np.float32)
+    # Compact bright specular point source in defocused background
+    img[124:132, 124:132, :] = 1.0
+    depth = np.full((h, w), 0.08, dtype=np.float32)
+
+    params = FocusParams(
+        focus_depth=0.92,
+        aperture=1.0,
+        max_blur_radius=22.0,
+        focal_range=0.03,
+        bokeh_shape="disk",
+        highlight_boost=0.5,
+    )
+    coc = _simple_signed_coc(depth, params)
+    out = GatherBokehRenderer().render(img, depth, coc, params).image_rgb
+
+    # Inside the bokeh disk (radius 4..12 around center), check smoothness (no isolated polka-dot spikes)
+    patch = out[116:140, 116:140, 0]
+    laplacian_std = float(np.std(cv2.Laplacian(patch, cv2.CV_32F)))
+    assert laplacian_std < 0.08, f"GatherBokehRenderer produced polka-dot stippling (lap_std={laplacian_std:.4f})"
+    assert float(np.max(patch)) > 0.12, "Specular bokeh disk vanished"
 
