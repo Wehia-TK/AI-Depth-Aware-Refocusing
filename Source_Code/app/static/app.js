@@ -107,6 +107,7 @@
     sliderLayers: document.getElementById("sliderLayers"),
     valLayers: document.getElementById("valLayers"),
     selectMethod: document.getElementById("selectMethod"),
+    selectDepthModel: document.getElementById("selectDepthModel"),
     toggleGuided: document.getElementById("toggleGuided"),
     toggleSubjectLock: document.getElementById("toggleSubjectLock"),
 
@@ -481,6 +482,9 @@
         const h = await healthRes.json();
         el.telDevice.textContent = String(h.device || "cpu").toUpperCase();
         el.telModel.textContent = h.model_name || "unknown";
+        if (el.selectDepthModel && h.model_key) {
+          el.selectDepthModel.value = h.model_key;
+        }
       }
       if (samplesRes.ok) {
         const data = await samplesRes.json();
@@ -630,7 +634,7 @@
     if (state.refocusAbort) state.refocusAbort.abort();
     state.refocusAbort = new AbortController();
 
-    setBusy(true, "Refocusing...");
+    setBusy(true, useClickCoords && state.subjectLock ? "Locking subject & refocusing..." : "Refocusing...");
     try {
       const body = buildCommonPayload(useClickCoords);
       body.method = state.method;
@@ -988,6 +992,38 @@
       state.method = el.selectMethod.value;
       triggerActiveViewRender(false);
     });
+
+    // Depth Model switcher (Depth Anything V2 Base vs Small)
+    if (el.selectDepthModel) {
+      el.selectDepthModel.addEventListener("change", async () => {
+        const modelKey = el.selectDepthModel.value;
+        setBusy(true, `Switching depth model (${modelKey})...`);
+        try {
+          const res = await fetch("/api/model", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model_key: modelKey, session_id: state.sessionId }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          el.telModel.textContent = data.model_name || modelKey;
+          if (data.depth_ms !== undefined) el.telDepthMs.textContent = `${data.depth_ms} ms`;
+          if (data.raw_depth_b64 && data.refined_depth_b64) {
+            const [rawImg, refImg] = await Promise.all([
+              loadImageFromSrc(data.raw_depth_b64),
+              loadImageFromSrc(data.refined_depth_b64),
+            ]);
+            state.images.rawDepth = rawImg;
+            state.images.refinedDepth = refImg;
+          }
+          await triggerActiveViewRender(Boolean(state.focusPoint));
+        } catch (err) {
+          el.telStatus.textContent = "Model switch failed";
+        } finally {
+          setBusy(false);
+        }
+      });
+    }
 
     // RGB-Guided Refinement toggle
     el.toggleGuided.addEventListener("change", () => {

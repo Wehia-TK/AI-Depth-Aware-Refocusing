@@ -1,12 +1,12 @@
-# AI-Assisted Depth-Aware Image Refocusing (Topic 07)
+# AI-Assisted Depth-Aware Image Refocusing (Topic 07 — v2.0.0)
 
 **Course:** Multimedia & Virtual Reality — 12th Mini Project (Academic Year 2026–2027)  
 **Instructor:** Prof. Omar Fahmy  
 **Track:** Track B — Perception-Aware Rendering  
 
-An end-to-end, reproducible computational photography prototype for **post-capture image refocusing** from a single RGB photograph. The pipeline estimates monocular scene disparity with **Depth Anything V2 Small**, aligns coarse depth edges to RGB silhouettes using an **$O(N)$ RGB-Guided Filter** (He et al.), computes a physically motivated **signed Circle of Confusion (CoC)** map in disparity space, and synthesizes shallow depth-of-field via an **Occlusion-Aware Layered Bokeh Compositor** and a **Vectorized Depth-Aware Gather Bokeh Renderer**, benchmarked against **Uniform Blur** and **Naive Depth Blur** baselines.
+An end-to-end, CPU-reproducible computational photography system for **post-capture image refocusing** from a single RGB photograph. The pipeline estimates monocular scene disparity with **Depth Anything V2** (**Base** high-detail default + switchable **Small** fast mode), aligns depth edges to RGB silhouettes using a fast **$O(N)$ RGB-Guided Filter** (He et al.), optionally locks whole angled 3D subjects via a **Hybrid Mask R-CNN + SlimSAM AI Subject Focus Lock** with full-resolution RGB silhouette matting and a **depth-gated enclosed-gap hole punch** (blurring background visible through handlebars, forks, spokes, and limbs), computes a physically motivated **signed Circle of Confusion (CoC)** map in disparity space, and synthesizes shallow depth-of-field via a **Unified Occlusion-Aware Layered Bokeh Compositor** (with additive foreground coverage and cliff-crossing speckle suppression) and a **Half-Resolution Pre-Filtered Gather Bokeh Renderer** (Jimenez, SIGGRAPH 2014), benchmarked against **Uniform Blur** and **Naive Depth Blur** baselines.
 
-> **Note:** For the mathematical formulation, literature review, and experimental analysis, see `Paper/Paper.pdf` (compiled from `Paper/main.tex`). This `README.md` focuses strictly on **practical installation, execution, reproduction, and attribution**.
+> **Note:** For the mathematical formulation, literature review, and experimental analysis, see [`Paper/Paper.pdf`](Paper/Paper.pdf) (4-page IEEE report compiled from [`Paper/main.tex`](Paper/main.tex) / [`Paper/ieee_paper.html`](Paper/ieee_paper.html)). This `README.md` focuses strictly on **practical installation, execution, reproduction, and attribution**.
 
 ---
 
@@ -23,23 +23,23 @@ An end-to-end, reproducible computational photography prototype for **post-captu
 │   ├── MASTER_PLAN.md               # System architecture & shared contracts
 │   ├── demo_storyboard.md           # Scene-by-scene Demo.mp4 guide & Q&A talking points
 │   └── submission_checklist.md      # Section 05–09 QA checklist & GitFlow release guide
-├── Paper/                           # 3–4 page IEEE two-column scientific report (LaTeX + PDF)
+├── Paper/                           # 4-page IEEE two-column scientific report (LaTeX + HTML + PDF)
 ├── Results/                         # Reproducible quantitative tables & 300-DPI figures
-│   ├── tables/                      # metrics_all.csv, summary_by_method.csv, ablation, runtime, LaTeX
-│   ├── figures/                     # 8 publication-ready 300-DPI comparison & ablation figures
+│   ├── tables/                      # metrics_all.csv, summary_by_method.csv, ablation, subject_lock, runtime, LaTeX
+│   ├── figures/                     # 9 publication-ready 300-DPI comparison, ablation & subject-lock figures
 │   ├── experiment_manifest.json     # Environment, seed, hardware & aggregated metrics manifest
 │   └── README.md                    # Summary of generated tables and figures
 ├── Source_Code/                     # Complete Python package, web studio, CLI, tools & tests
-│   ├── refocus/                     # Core library: depth/, optics/, renderers/, pipeline.py, types.py
+│   ├── refocus/                     # Core library: depth/, optics/ (refinement, coc, subject), renderers/, pipeline.py
 │   ├── evaluation/                  # Quantitative metrics, benchmark runner & plotting utilities
 │   ├── app/                         # ApertureLab interactive FastAPI + HTML5 Canvas web studio
 │   ├── tools/                       # Dataset generators, experiment runner, demo recorder & packager
-│   ├── tests/                       # Isolated offline pytest suites (9 test modules)
+│   ├── tests/                       # Isolated offline pytest suites (10 test modules, 147 passing tests)
 │   ├── cli.py                       # Command-line single-image refocus & multi-method comparator
 │   ├── run_app.py                   # Interactive web studio launcher
 │   ├── pyproject.toml               # pytest & ruff configuration
 │   └── requirements.txt             # Python dependency specifications
-├── Demo.mp4                         # 100-second 720p H.264 working system demonstration
+├── Demo.mp4                         # 112-second 720p H.264 working system demonstration (6.40 MB)
 ├── CONTRIBUTING.md                  # GitFlow branching & Conventional Commits workflow
 └── README.md                        # This reproducibility guide
 ```
@@ -50,8 +50,8 @@ An end-to-end, reproducible computational photography prototype for **post-captu
 
 - **Operating System:** Windows 10/11 (PowerShell commands shown below; Linux/macOS equivalent using `python3 -m venv .venv` and `source .venv/bin/activate`).
 - **Python:** **Python 3.12** (verified on `Python 3.12.6`; `pyproject.toml` supports `>=3.11,<3.14`).
-- **Hardware:** **CPU-only — no GPU required.** All experiments, interactive studio rendering, and demo generation were verified on CPU (`device="cpu"`).
-- **Disk Space:** ~1.2 GB total for the Python virtual environment (CPU PyTorch + dependencies) plus ~100 MB for the cached HuggingFace `depth-anything/Depth-Anything-V2-Small-hf` weights (downloaded automatically on first non-mock run).
+- **Hardware:** **CPU-only — no GPU required.** All experiments, interactive studio rendering, hybrid AI subject lock, and demo generation were verified on CPU (`device="cpu"`).
+- **Disk Space:** ~1.2 GB for the Python virtual environment (CPU PyTorch + dependencies) plus cached weights downloaded automatically on first non-mock run (`Depth-Anything-V2-Base-hf` ~390 MB, `Depth-Anything-V2-Small-hf` ~100 MB, TorchVision `Mask R-CNN` ~170 MB, and `Zigeng/SlimSAM-uniform-50` ~35 MB).
 - **Optional:** `ffmpeg` on `PATH` for H.264 (`yuv420p`) encoding in `record_demo.py` (gracefully falls back to OpenCV `mp4v` with `--no-ffmpeg`).
 
 ### Installation (Windows PowerShell, CPU-Only)
@@ -101,19 +101,29 @@ All commands below assume the repository root (`d:\12th Project - Multimedia`) a
 ### 3.1 Launch the Interactive Click-to-Focus Web Studio (`ApertureLab`)
 
 ```powershell
-# Launch with Depth Anything V2 Small on CPU (opens at http://127.0.0.1:8000)
+# Default: Depth Anything V2 Base (High Detail) + Hybrid AI Subject Lock on CPU
+.\.venv\Scripts\python.exe Source_Code/run_app.py
+
+# Fast mode: start directly with Depth Anything V2 Small (~2.5x faster cold depth)
 .\.venv\Scripts\python.exe Source_Code/run_app.py --host 127.0.0.1 --port 8000 --model v2-small --device cpu
 
 # Offline smoke-test mode (no HuggingFace model download required)
 .\.venv\Scripts\python.exe Source_Code/run_app.py --mock-depth
 ```
 
-Open `http://127.0.0.1:8000` in any modern browser to upload an image (or select a bundled sample scene), click anywhere on the canvas to refocus, adjust aperture / bokeh shape / RGB-guided refinement, inspect the split-screen comparator, 2×2 method grid, 3× boundary loupe, and optical depth/CoC maps, and export PNG results.
+Open `http://127.0.0.1:8000` in any modern browser to upload an image (or select a bundled sample scene), click any object to refocus with **AI Subject Focus Lock**, switch live between **Depth Anything V2 Base (High Detail)** and **Small (Fast)** via the `Depth Model` selector (`POST /api/model`), adjust aperture / bokeh shape / RGB-guided refinement, inspect the split-screen comparator, 2×2 method grid, 3× boundary loupe, and `Maps` views (`Refined Depth`, `Raw Depth`, `Signed CoC`, and cyan `Subject Mask`), and export PNG results.
 
 ### 3.2 Run CLI Single-Image Refocusing & Method Comparison
 
 ```powershell
-# Single-image refocus with Occlusion-Aware Layered Bokeh + depth/CoC maps
+# Single-image click-to-focus with Hybrid AI Subject Lock + depth/CoC/subject mask maps
+.\.venv\Scripts\python.exe Source_Code/cli.py refocus `
+    --input Assets/real/real_04_perspective_motorcycle.jpg `
+    --output out/moto_locked.png `
+    --focus-point 390 290 --subject-lock --aperture 1.0 --shape disk `
+    --method occlusion_layered --save-maps
+
+# Single-image refocus by normalized depth with hexagonal bokeh & specular highlight boost
 .\.venv\Scripts\python.exe Source_Code/cli.py refocus `
     --input Assets/real/real_02_tabletop_coffee.jpg `
     --output out/coffee_refocused.png `
@@ -149,31 +159,40 @@ Open `http://127.0.0.1:8000` in any modern browser to upload an image (or select
 ### 3.4 Reproduce All Quantitative Experiments & 300-DPI Figures (`Results/`)
 
 ```powershell
-# Runs all 4 experiments on CPU (8 scenes x 2 focus presets x 4 methods, guided-filter
-# ablation on 5 real scenes, qualitative grids, and 3-resolution CPU runtime profiling)
+# Runs all 5 experiments on CPU (8 scenes x 2 focus presets x 4 methods, guided-filter
+# ablation on 5 real scenes, visual figures, median-of-3 CPU runtime scaling for v2-base
+# & v2-small, and Hybrid AI Subject Focus Lock evaluation)
 .\.venv\Scripts\python.exe Source_Code/tools/run_experiments.py
 ```
 
-This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 8 300-DPI figures in `Results/figures/`, and `Results/experiment_manifest.json` (~71 s total on CPU with cached depth weights).
+This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 9 300-DPI figures in `Results/figures/`, and `Results/experiment_manifest.json` (~121 s on CPU with cached depth weights).
 
-### 3.5 Regenerate the 100-Second Demonstration Video (`Demo.mp4`)
+### 3.5 Regenerate the 112-Second Demonstration Video (`Demo.mp4`)
 
 ```powershell
-# Default: 1280x720, 30 fps, 100s H.264 (uses ffmpeg if available, else OpenCV mp4v)
+# Default: 1280x720, 30 fps, 112s H.264 (uses ffmpeg if available, else OpenCV mp4v)
 .\.venv\Scripts\python.exe Source_Code/tools/record_demo.py --output Demo.mp4 --fps 30
 
 # Force OpenCV mp4v encoding without ffmpeg
 .\.venv\Scripts\python.exe Source_Code/tools/record_demo.py --no-ffmpeg
 ```
 
-### 3.6 Run the Automated Test Suite (`pytest`)
+### 3.6 Rebuild the 4-Page IEEE Report (`Paper/Paper.pdf`)
 
 ```powershell
-# Run the full offline unit & integration test suite (no GPU or network required)
-.\.venv\Scripts\python.exe -m pytest Source_Code/tests
+# Compiles Paper/ieee_paper.html -> Paper/Paper.pdf via headless Chrome/Edge & verifies 3-4 pages
+# (Paper/main.tex + Paper/references.bib are kept 100% synced for Overleaf / pdflatex)
+.\.venv\Scripts\python.exe Paper/build_pdf.py
 ```
 
-### 3.7 Build & Validate the Section 08 Submission Archive
+### 3.7 Run the Automated Test Suite (`pytest`)
+
+```powershell
+# Run the full offline unit & integration test suite (147 passed, 1 network test skipped)
+.\.venv\Scripts\python.exe -m pytest Source_Code/tests -q
+```
+
+### 3.8 Build & Validate the Section 08 Submission Archive
 
 ```powershell
 # Dry-run compliance check (verifies all 6 top-level deliverables without writing a zip)
@@ -193,11 +212,13 @@ This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 8 300-
 
 | Component | Source / Author | License | Usage in This Project |
 | :--- | :--- | :--- | :--- |
-| **Depth Anything V2 Small** (`depth-anything/Depth-Anything-V2-Small-hf`) | ByteDance / Depth Anything V2 Authors (Yang et al., 2024) | Apache-2.0 | Pretrained monocular relative disparity estimator wrapped by `DepthAnythingV2Estimator` with disk/memory caching. |
-| **PyTorch & TorchVision** | PyTorch Foundation / Meta | BSD-3-Clause | CPU tensor execution backend for Depth Anything V2 inference. |
-| **HuggingFace Transformers** | Hugging Face, Inc. | Apache-2.0 | Model loading (`AutoImageProcessor`, `AutoModelForDepthEstimation`). |
-| **OpenCV (`opencv-python`)** | OpenCV Team | Apache-2.0 | Image I/O, box-filter primitives for RGB-guided filtering, PSF convolution, and video frame encoding. |
-| **NumPy / SciPy / scikit-image / Matplotlib** | Scientific Python Community | BSD-3-Clause / PSF-compatible | Vectorized optical computations, SSIM/PSNR evaluation, figure plotting, and bundled real test images. |
+| **Depth Anything V2 Base & Small** (`depth-anything/Depth-Anything-V2-{Base,Small}-hf`) | Depth Anything V2 Authors (Yang et al., NeurIPS 2024) | Apache-2.0 | Pretrained monocular relative disparity estimators wrapped by `DepthAnythingV2Estimator` with SHA-256 disk/memory caching. |
+| **Mask R-CNN (`maskrcnn_resnet50_fpn`)** | TorchVision / He et al. (ICCV 2017) | BSD-3-Clause | Pretrained instance detector providing whole-object proposals for Hybrid AI Subject Focus Lock. |
+| **SlimSAM (`Zigeng/SlimSAM-uniform-50`)** | Chen et al. (NeurIPS 2024) / SAM (Kirillov et al., ICCV 2023) | Apache-2.0 | Lightweight promptable mask decoder refining clicked/boxed object silhouettes and open-vocabulary non-COCO subjects on CPU. |
+| **PyTorch & TorchVision** | PyTorch Foundation / Meta | BSD-3-Clause | CPU tensor execution backend for depth and segmentation inference. |
+| **HuggingFace Transformers** | Hugging Face, Inc. | Apache-2.0 | Model loading (`AutoImageProcessor`, `AutoModelForDepthEstimation`, `SamProcessor`, `SamModel`). |
+| **OpenCV (`opencv-python`)** | OpenCV Team | Apache-2.0 | Image I/O, batched box filters for RGB-guided filtering, PSF convolution, SIMD `cv2.remap`, and video encoding. |
+| **NumPy / SciPy / scikit-image / Matplotlib** | Scientific Python Community | BSD-3-Clause / PSF-compatible | Vectorized optical computations, SSIM/PSNR evaluation, 300-DPI plotting, and bundled real test images. |
 | **FastAPI & Uvicorn** | Sebastián Ramírez / Encode | MIT / BSD-3-Clause | REST API and ASGI server for the interactive click-to-focus web studio. |
 | **Real Test Images (`Assets/real/`)** | NASA (`astronaut`, `rocket`); Rachel Michetti (`coffee`); Stefan van der Walt (`chelsea`); Daniel Scharstein et al., Middlebury Stereo 2014 (`stereo_motorcycle`) — all via `scikit-image` | Public Domain (NASA) / CC0-1.0 / CC-BY-4.0 | Real-world evaluation & interactive demo scenes (full checksums and citations in [`Assets/MANIFEST.md`](Assets/MANIFEST.md)). |
 
@@ -205,18 +226,19 @@ This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 8 300-
 
 In accordance with the course academic integrity guidelines (Section 07):
 
-- **Pretrained Neural Component:** Monocular disparity estimation uses the pretrained **Depth Anything V2 Small** model (`depth-anything/Depth-Anything-V2-Small-hf`, Apache-2.0) strictly as an input depth-estimation module; no depth network weights were trained from scratch.
-- **AI-Assisted Development Disclosure:** AI coding assistants were used to accelerate boilerplate scaffolding, test-case drafting, documentation formatting, and workflow structuring. All algorithmic design choices, optical equations, implementation logic, test verification, and experimental validation were reviewed, executed, and verified directly in this repository.
-- **Individual Technical Contributions:** Beyond invoking a pretrained depth estimator, the core technical work implemented in `Source_Code/` comprises:
-  1. **Disparity-Linear Signed Thin-Lens CoC Engine** (`Source_Code/refocus/optics/coc.py`): computes signed foreground/background blur radii directly in normalized disparity space with an explicit focal-plane dead-zone.
-  2. **RGB-Guided Depth-Edge Refiner** (`Source_Code/refocus/optics/guided_filter.py`): implements a fast $O(N)$ RGB-guided filter (He et al.) to align soft neural depth discontinuities to crisp RGB silhouettes, quantitatively verified via controlled ablation (`−29.5%` halo gradient error on real photos).
-  3. **Boundary-Preserving Occlusion-Aware Bokeh Renderers** (`Source_Code/refocus/renderers/occlusion_bokeh.py`, `kernels.py`): implements both a front-to-back premultiplied-alpha layered compositor with customizable Gaussian, Circular Disk, and Hexagonal aperture PSFs + specular highlight boost, and a vectorized depth-gated gather bokeh renderer, compared against Uniform and Naive Depth Blur baselines (`+6.65 dB` full-reference GT PSNR over Naive Depth Blur).
-  4. **Deterministic Synthetic Ground-Truth Benchmark, Evaluation Harness & Interactive Studio** (`Source_Code/tools/generate_synthetic_scenes.py`, `Source_Code/evaluation/`, `Source_Code/app/`): provides analytical ground-truth DoF references, boundary-bleeding & halo-gradient metrics, and a real-time click-to-focus web studio with split-screen and 3× boundary loupe inspection.
+- **Pretrained Neural Components:** Monocular disparity estimation uses pretrained **Depth Anything V2** (`Base` and `Small`, Apache-2.0), and optional AI Subject Focus Lock uses frozen pretrained TorchVision **Mask R-CNN** (BSD-3-Clause) and **SlimSAM** (`Zigeng/SlimSAM-uniform-50`, Apache-2.0); no neural network weights were trained from scratch.
+- **AI-Assisted Development Disclosure:** AI coding assistants were used to accelerate boilerplate scaffolding, test-case drafting, documentation formatting, and workflow structuring. All algorithmic design choices, optical equations, implementation logic, visual audits, test verification, and experimental validation were reviewed, executed, and verified directly in this repository on local CPU hardware.
+- **Individual Technical Contributions:** Beyond invoking pretrained perception models, the core technical work implemented in `Source_Code/` comprises:
+  1. **Disparity-Linear Signed Thin-Lens CoC Engine** (`Source_Code/refocus/optics/coc.py`): computes signed foreground/background blur radii directly in normalized disparity space with an explicit focal-plane dead-zone and $f$-stop mapping.
+  2. **Fast $O(N)$ RGB-Guided Depth-Edge Refiner** (`Source_Code/refocus/optics/refinement.py`): implements an analytical $3\times 3$ covariance RGB-guided filter (He et al.) with batched multi-channel box filters and Fast Guided Filter coefficient subsampling (`+8.9%` in-focus sharpness ratio and `−3.1%` boundary bleeding on real scenes with `v2-base`).
+  3. **Hybrid AI Subject-Aware Focus Lock with Depth-Gated Hole Punch** (`Source_Code/refocus/optics/subject.py`): combines Mask R-CNN proposals, SlimSAM pixel-crisp prompt refinement (with open-vocabulary fallback), full-resolution RGB silhouette matting, held-accessory merging, and a depth-gated enclosed-gap hole punch that keeps angled 3D subjects tack-sharp (`99.7%` sharpness / `+36.66 dB` on `motorcycle`; `97.2%` / `+28.88 dB` on `coffee cup`) while still blurring background visible through handlebars, forks, and spokes (`96.0%` background blur reduction).
+  4. **Boundary-Preserving Occlusion-Aware Bokeh Renderers** (`Source_Code/refocus/renderers/occlusion_bokeh.py`, `kernels.py`): implements a unified tent-stratified back-to-front layered compositor with additive foreground coverage, smooth disocclusion extrapolation, cliff-crossing anti-speckle guard, and Gaussian/Disk/Hexagon PSFs + specular highlight boost (`43.08 dB / 0.9894 SSIM`, `+8.27 dB` over Naive Depth Blur), alongside a half-resolution pre-filtered 36-sample Vogel-spiral `GatherBokehRenderer` (`151.9 ms` average render time, `2.4×` faster than layered compositing).
+  5. **Deterministic Benchmark, Evaluation Harness & Interactive Studio** (`Source_Code/tools/`, `Source_Code/evaluation/`, `Source_Code/app/`): provides analytical synthetic GT DoF references, boundary-bleeding & halo-gradient metrics, live Depth Model switching (`v2-base` / `v2-small`), split-screen comparison, `Subject Mask` inspection, and 3× boundary loupe.
 - **Data Authenticity:** Every quantitative result in `Results/tables/` and `Results/figures/` was authentically generated on CPU by executing `Source_Code/tools/run_experiments.py` (logged with commit hash, environment versions, and timestamps in `Results/experiment_manifest.json`).
 
 ### 4.3 Known Limitations
 
 1. **Relative Disparity vs. Metric Depth:** Depth Anything V2 predicts affine-invariant relative disparity normalized to `[0, 1]` rather than calibrated metric meters; therefore, simulated `f`-stop values map monotonically to relative aperture scale rather than calibrated physical lens focal lengths.
-2. **Single-Layer Depth & Semi-Transparent Occluders:** Monocular depth maps assign a single depth value per pixel and cannot represent multi-layered transparency (e.g., glass windows, reflections, or sub-pixel hair strands over distant backgrounds), which can produce mild matting softness on semi-transparent boundaries.
-3. **CPU Latency at High Resolutions:** Depth estimation is cached per image (`10.7–34.5 ms` cached lookup vs. `~1.19 s` steady-state cold inference), and layered rendering runs at `240.6 ms` (`480×320`) and `559.1 ms` (`720×480`) on CPU; multi-megapixel images (>1 MP) are automatically capped via `--max-side` in the interactive studio to preserve responsiveness.
-4. **Simplified Thin-Lens Optics:** The renderer models signed CoC, polygonal aperture PSFs, and specular highlight blooming, but does not model lens-specific optical aberrations such as longitudinal chromatic aberration, cat's-eye mechanical vignetting, or depth-dependent bokeh swirl.
+2. **Single-Layer Depth & Semi-Transparent Occluders:** Monocular depth maps assign a single depth value per pixel and cannot represent multi-layered transparency (e.g., glass windows, reflections, or sub-pixel hair/whiskers over distant backgrounds), which can produce mild matting softness on semi-transparent boundaries.
+3. **CPU Latency at High Resolutions:** Cold `v2-base` inference runs in `1.11–2.76 s` (`v2-small`: `0.38–1.07 s`), cached depth lookups run in `28.3–131.9 ms`, and interactive rendering runs in `81.9–375.7 ms` (`gather_bokeh`) or `223.6–885.3 ms` (`occlusion_layered`) across `480×320` to `960×640`; multi-megapixel uploads are automatically clamped via `--max-side` in the studio.
+4. **Disocclusion Hallucination & Simplified Thin-Lens Optics:** Normalized Gaussian disocclusion fill smoothly extrapolates occluded backgrounds behind blurred foreground edges without hallucinating unseen textures, and the thin-lens PSF model does not simulate longitudinal chromatic aberration or cat's-eye mechanical vignetting.

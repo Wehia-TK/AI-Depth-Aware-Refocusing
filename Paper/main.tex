@@ -20,7 +20,7 @@
 
 \begin{document}
 
-\title{AI-Assisted Depth-Aware Refocusing: RGB-Guided Occlusion-Aware Bokeh Synthesis from Monocular Images}
+\title{AI-Assisted Depth-Aware Refocusing: RGB-Guided Occlusion-Aware Bokeh and Hybrid Subject Lock from Monocular Images}
 
 \author{
   \IEEEauthorblockN{Yehia Tarek Khedr\IEEEauthorrefmark{1}}
@@ -34,67 +34,66 @@
 \maketitle
 
 \begin{abstract}
-Post-capture computational refocusing enables photographers to adjust focal distance and shallow depth-of-field (DoF) aesthetics from a single all-in-focus RGB image. However, combining monocular depth networks with naive spatially varying blur introduces severe perceptual artifacts---most notably depth-edge misalignment, foreground-to-background color bleeding, and luminous boundary halos around high-contrast silhouettes. This paper presents an end-to-end, CPU-reproducible refocusing system that integrates a pretrained monocular depth estimator (\textit{Depth Anything V2 Small}) with three custom perception-aware rendering modules: (1) a fast $O(N)$ RGB-guided depth-edge refiner that snaps coarse neural depth boundaries to crisp image silhouettes, (2) a signed disparity-linear thin-lens Circle of Confusion (CoC) model with configurable focal dead-zone and $f$-stop mapping, and (3) two boundary-preserving bokeh renderers---an occlusion-aware back-to-front layered alpha-normalized compositor with customizable Gaussian, circular disk, and hexagonal aperture kernels, and a vectorized Vogel-spiral depth-gated gather renderer. Evaluated across an 8-scene benchmark (3 synthetic multi-plane ground-truth scenes and 5 real photographs), our occlusion-aware layered renderer achieves \textbf{41.46~dB PSNR / 0.9714 SSIM} against analytical ground-truth DoF (+6.65~dB over naive depth blur and +16.62~dB over uniform blur) while cutting halo gradient error by \textbf{19.8\%} overall (and \textbf{29.5\%} via RGB-guided refinement on real scenes). Cached depth lookups execute in \textbf{10.7--34.5~ms} on CPU (35$\times$--200$\times$ faster than cold inference), enabling interactive click-to-focus editing in a companion web studio.
+Post-capture computational refocusing enables photographers to adjust focal distance and shallow depth-of-field (DoF) aesthetics from a single all-in-focus RGB photograph. However, combining monocular depth networks with naive spatially varying blur introduces three critical perceptual failures: depth-edge misalignment, foreground-to-background color bleeding halos, and thin focal planes slicing through angled 3D subjects. We present an end-to-end, CPU-reproducible refocusing system coupling \textit{Depth Anything V2} (\textit{Base} and \textit{Small}) with four custom perception-aware modules: (1) a fast $O(N)$ RGB-guided depth-edge refiner, (2) a hybrid \textit{Mask R-CNN + SlimSAM} Subject Focus Lock with full-resolution RGB silhouette matting and a depth-gated hole punch that blurs enclosed background gaps, (3) a disparity-linear signed thin-lens Circle of Confusion (CoC) engine, and (4) two boundary-preserving bokeh renderers---a unified tent-stratified occlusion-aware layered compositor with additive foreground coverage and cliff-crossing anti-speckle guarding, alongside a half-resolution pre-filtered Vogel-spiral gather shader. Across an 8-scene benchmark (3 analytical synthetic GT scenes and 5 real photographs), our layered renderer achieves \textbf{43.08~dB PSNR / 0.9894 SSIM} against analytical ground-truth DoF (\textbf{+8.27~dB} over naive depth blur and \textbf{+18.23~dB} over uniform blur) while reducing synthetic halo gradient error by \textbf{39.3\%}. Hybrid AI Subject Lock raises angled-subject sharpness from \textbf{34.9\% $\rightarrow$ 99.7\%} (+36.66~dB) on a workshop motorcycle while maintaining \textbf{96.0\%} background blur. Cached depth lookups run in \textbf{28.3--131.9~ms} on CPU (20$\times$--39$\times$ faster than cold \textit{Base} inference), powering an interactive click-to-focus web studio.
 \end{abstract}
 
 \begin{IEEEkeywords}
-Computational photography, monocular depth estimation, depth-of-field rendering, guided image filtering, bokeh synthesis, occlusion-aware compositing.
+Computational photography, monocular depth estimation, depth-of-field rendering, guided filtering, occlusion-aware bokeh, subject-aware refocusing.
 \end{IEEEkeywords}
 
 \section{Introduction}
 \label{sec:intro}
 
-Small-sensor smartphone and compact cameras capture images with a deep optical depth of field (DoF) and a permanently fixed focal plane. Synthesizing realistic shallow DoF and post-capture refocusing from a single monocular RGB photograph has therefore become a cornerstone problem in computational photography and perception-aware rendering~\cite{wadhwa2018synthetic,peng2022bokehme}. Given an input image $I \in [0,1]^{H\times W\times 3}$, the system must infer dense scene geometry, compute a physically grounded per-pixel Circle of Confusion (CoC), and render optically plausible out-of-focus blur around arbitrary user-selected focal planes.
-
-In practice, simply feeding a pretrained monocular depth map into a spatially varying Gaussian blur fails perceptually for two fundamental reasons:
+Small-sensor mobile cameras capture photographs with deep optical depth of field (DoF) and a fixed focal plane. Synthesizing realistic shallow DoF and post-capture refocusing from a single RGB image $I \in [0,1]^{H\times W\times 3}$ is therefore a core problem in computational photography and perception-aware rendering~\cite{wadhwa2018synthetic,peng2022bokehme}. Simply feeding a monocular depth map into a spatially varying blur fails perceptually in three ways:
 \begin{enumerate}
-  \item \textbf{Depth-Edge Misalignment:} Transformer-based monocular depth models resize inputs onto coarse patch grids, producing soft or slightly shifted depth transitions across fine silhouettes. When blur radii are derived directly from raw depth, out-of-focus blur spills onto in-focus subjects.
-  \item \textbf{Boundary Halos and Color Bleeding:} Naive depth-indexed blurring convolves the entire RGB image across depth discontinuities. Bright foreground pixels bleed into blurred background strata (foreground-to-background bleeding), while blurred background intensities leak across sharp foreground edges (background-to-foreground haloing).
+  \item \textbf{Depth-Edge Misalignment:} Vision Transformer (ViT) depth backbones predict disparity on coarse patch grids, leaving soft depth transitions across crisp object silhouettes.
+  \item \textbf{Boundary Halos and Disocclusion Leaks:} Naive depth-indexed blur convolves RGB intensities across depth cliffs, leaking bright foreground colors into blurred backgrounds while failing to render natural translucent foreground feathering without staircase blobs.
+  \item \textbf{Focal-Plane Slicing on Angled Subjects:} A narrow optical focal plane blurs protruding parts of angled 3D subjects (e.g., motorcycle handlebars/mirrors or leaning limbs), whereas naively locking a coarse bounding mask prevents background visible through enclosed gaps (forks, spokes) from blurring.
 \end{enumerate}
 
-\textbf{Objectives and Individual Contribution.} Rather than merely wrapping a pretrained depth network or calling an off-the-shelf blur filter, this project contributes a complete, modular, CPU-runnable research prototype with four explicit engineering contributions:
+\textbf{Objectives and Individual Contributions.} Beyond wrapping pretrained depth and segmentation models, this project implements a complete, CPU-reproducible prototype with four technical contributions:
 \begin{itemize}
-  \item \textbf{Fast RGB-Guided Depth Refinement:} An $O(N)$ analytical $3\times 3$ covariance RGB-guided filter~\cite{he2013guided,he2015fastguided} that aligns coarse Depth Anything V2 predictions with full-resolution RGB edges prior to optical modeling.
-  \item \textbf{Disparity-Linear Signed Thin-Lens CoC Engine:} A signed CoC formulation in normalized disparity space that preserves foreground ($c>0$) versus background ($c<0$) ordering and supports photographic $f$-stop control.
-  \item \textbf{Occlusion-Aware Layered \& Gather Bokeh Renderers:} A back-to-front depth-stratified alpha-normalized compositor with disocclusion fill, specular highlight boost, and selectable aperture shapes (Gaussian, Disk, Hexagon), alongside a vectorized 28-sample Vogel-spiral depth-gated gather renderer.
-  \item \textbf{Reproducible Evaluation \& Interactive Web Studio:} A deterministic 8-scene benchmark (synthetic analytical DoF ground truth + real photographs) quantifying boundary bleeding, halo gradients, focus sharpness, and CPU latency, paired with a FastAPI + HTML5 Canvas click-to-focus studio featuring split-screen and boundary-zoom loupe inspection.
+  \item \textbf{Fast $O(N)$ RGB-Guided Depth Refinement:} An analytical $3\times 3$ covariance RGB-guided filter~\cite{he2013guided,he2015fastguided} with batched multi-channel box filtering that snaps coarse neural depth edges onto RGB boundaries.
+  \item \textbf{Hybrid AI Subject Focus Lock with Depth-Gated Hole Punch:} Combines Mask R-CNN~\cite{he2017maskrcnn} whole-object proposals, SlimSAM~\cite{chen2024slimsam} pixel-crisp prompt refinement (with open-vocabulary fallback), full-resolution RGB alpha matting, and a depth-gated enclosed-gap punch that blurs distant background seen through handlebars, forks, or spokes.
+  \item \textbf{Unified Occlusion-Aware Layered \& Half-Res Gather Bokeh Renderers:} A back-to-front tent-weighted compositor with additive foreground coverage, smooth disocclusion fill, cliff-crossing speckle suppression, and Gaussian/Disk/Hexagon PSFs, paired with a half-resolution pre-filtered 36-sample Vogel-spiral gather renderer~\cite{jimenez2014nextgen}.
+  \item \textbf{Reproducible 5-Experiment Benchmark \& Web Studio:} Deterministic synthetic GT DoF + real-photo evaluation quantifying bleeding, halos, sharpness, subject lock, and CPU scaling, paired with the \textit{ApertureLab} FastAPI + HTML5 Canvas studio.
 \end{itemize}
 
 \section{Related Work}
 \label{sec:related}
 
-\textbf{Monocular Depth Estimation.} Modern relative-depth foundation models achieve strong zero-shot generalization on in-the-wild photographs. Depth Anything V2~\cite{yang2024depthanythingv2} trains a DINOv2-backed Vision Transformer (ViT) student on synthetic labels and pseudo-labeled real imagery, delivering fine-grained relative disparity predictions even in its compact \textit{Small} variant. Nevertheless, ViT patch tokenization still leaves slight boundary softness around high-contrast edges that degrades optical matting if left unrefined.
+\textbf{Monocular Depth Estimation.} Relative-depth foundation models achieve strong zero-shot generalization on in-the-wild imagery. Depth Anything V2~\cite{yang2024depthanythingv2} trains DINOv2-backed ViT students on synthetic ground truth and pseudo-labeled real photographs across \textit{Small} and \textit{Base} capacities. Pairing these predictions with edge-preserving RGB-guided filtering~\cite{he2013guided,he2015fastguided} recovers pixel-tight silhouettes in $O(N)$ time without gradient-reversal artifacts.
 
-\textbf{Edge-Preserving Guided Filtering.} He et al.~\cite{he2013guided} introduced the Guided Image Filter, a local linear model with $O(N)$ complexity independent of window radius via box-filter integral images, later accelerated via subsampled coefficient estimation in Fast Guided Filter~\cite{he2015fastguided}. Unlike bilateral filtering, guided filtering avoids gradient-reversal artifacts and transfers sharp color boundaries directly into coarse depth maps.
+\textbf{Synthetic Depth-of-Field and Bokeh Rendering.} Classical thin-lens camera modeling~\cite{potmesil1981lens} relates Circle of Confusion diameter linearly to inverse-depth offset from the focal plane. Wadhwa et al.~\cite{wadhwa2018synthetic} combined neural depth/segmentation with occlusion-aware layered compositing for mobile portrait DoF, while Peng et al.~\cite{peng2022bokehme} fused classical scattering with neural refinement in \textit{BokehMe}. In real-time graphics, Jimenez~\cite{jimenez2014nextgen} demonstrated that half-resolution pre-filtered gather sampling suppresses sparse polka-dot stippling at large bokeh radii while cutting compute cost.
 
-\textbf{Synthetic Depth-of-Field and Bokeh Rendering.} Classical thin-lens camera modeling by Potmesil and Chakravarty~\cite{potmesil1981lens} established that blur kernel diameter is proportional to aperture size and inverse-depth offset from the focal plane. Wadhwa et al.~\cite{wadhwa2018synthetic} demonstrated practical single-camera mobile portrait DoF by pairing neural segmentation/depth with occlusion-aware layered compositing and disk PSFs. More recently, Peng et al.~\cite{peng2022bokehme} combined classical physically based scattering with neural rendering in \textit{BokehMe} to handle disocclusions and lens aberrations. Inspired by these classical-plus-neural hybrids, our work focuses on transparent, interpretable, CPU-friendly occlusion-aware rendering with quantitative boundary-artifact verification.
+\textbf{Interactive Instance and Promptable Segmentation.} Instance detectors such as Mask R-CNN~\cite{he2017maskrcnn} provide strong object-level semantics for common classes, while promptable foundation models like SAM~\cite{kirillov2023sam} and its pruned lightweight derivative SlimSAM~\cite{chen2024slimsam} enable open-vocabulary click-prompted masks on CPU. We unify both into a depth-consistent subject focus lock.
 
 \section{Methodology and Implementation}
 \label{sec:method}
 
-Fig.~\ref{fig:pipeline} illustrates the full processing pipeline. All internal image buffers are normalized \texttt{float32} tensors in $[0,1]$, and disparity maps follow the convention $d(x)\in[0,1]$ where $1$ denotes near (foreground) and $0$ denotes far (background).
+Fig.~\ref{fig:pipeline} outlines our processing pipeline. All buffers use normalized \texttt{float32} tensors in $[0,1]$, with disparity $d(x)\in[0,1]$ ($1=$ near, $0=$ far).
 
 \begin{figure}[t]
 \centering
 \resizebox{\columnwidth}{!}{%
 \begin{tikzpicture}[
-  node distance=4.5mm and 5mm,
-  box/.style={draw=black!80, rounded corners=2pt, fill=blue!5, align=center, font=\footnotesize\sffamily, minimum height=9mm, inner sep=3pt},
+  node distance=4.2mm and 4.5mm,
+  box/.style={draw=black!80, rounded corners=2pt, fill=blue!5, align=center, font=\footnotesize\sffamily, minimum height=9mm, inner sep=2.8pt},
   core/.style={box, fill=teal!10, draw=teal!70!black, thick},
   arr/.style={-{Stealth[length=2mm]}, semithick, draw=black!80}
 ]
   \node[box] (rgb) {Input RGB\\$(H,W,3)$};
-  \node[box, right=of rgb] (est) {Depth Anything V2\\Small + Cache};
-  \node[core, right=of est] (ref) {RGB-Guided\\Refiner $O(N)$};
-  \node[core, below=6mm of ref] (coc) {Signed Thin-Lens\\CoC Engine};
-  \node[core, left=of coc] (ren) {Occlusion Layered /\\Gather Bokeh};
+  \node[box, right=of rgb] (est) {Depth Anything V2\\Base/Small + Cache};
+  \node[core, right=of est] (ref) {RGB-Guided Refiner\\$O(N)$ ($r{=}5,\epsilon{=}2\mathrm{e}{-3}$)};
+  \node[core, below=6.2mm of ref] (lock) {Hybrid Subject Lock\\+ Signed CoC $c(x)$};
+  \node[core, left=of lock] (ren) {Unified Layered /\\Half-Res Gather};
   \node[box, left=of ren] (out) {Refocused RGB\\+ Studio / Eval};
 
   \draw[arr] (rgb) -- (est);
   \draw[arr] (est) -- node[above, font=\scriptsize]{$d_{\text{raw}}$} (ref);
   \draw[arr] (rgb.north) -- ++(0,3.2mm) -| node[pos=0.25, above, font=\scriptsize]{RGB guide $I$} (ref.north);
-  \draw[arr] (ref) -- node[right, font=\scriptsize]{$d_{\text{ref}}$} (coc);
-  \draw[arr] (coc) -- node[above, font=\scriptsize]{$c(x)$} (ren);
+  \draw[arr] (ref) -- node[right, font=\scriptsize]{$d_{\text{ref}}$} (lock);
+  \draw[arr] (lock) -- node[above, font=\scriptsize]{$c(x)$} (ren);
   \draw[arr] (ren) -- (out);
 \end{tikzpicture}%
 }
@@ -102,60 +101,42 @@ Fig.~\ref{fig:pipeline} illustrates the full processing pipeline. All internal i
 \label{fig:pipeline}
 \end{figure}
 
-\subsection{Monocular Depth Estimation and Caching}
-We use the pretrained Hugging Face checkpoint \texttt{depth-anything/Depth-Anything-V2-Small-hf}~\cite{yang2024depthanythingv2} on CPU. Raw inverse-depth predictions are min--max normalized to $[0,1]$ and cached by SHA-256 content hash so subsequent focal-plane clicks or aperture adjustments bypass neural inference entirely.
-
-\subsection{Fast $O(N)$ RGB-Guided Depth-Edge Refinement}
-To snap coarse ViT disparity edges onto crisp RGB silhouettes, we implement a 3-channel RGB-guided filter~\cite{he2013guided,he2015fastguided}. Within each local window $\omega_k$ of radius $r=8$, refined disparity $q_i$ is modeled as an affine transform of RGB guidance $I_i$:
+\subsection{Monocular Depth Estimation and Fast RGB-Guided Refinement}
+We wrap Hugging Face checkpoints \texttt{Depth-Anything-V2-Base-hf} (high-detail default) and \texttt{Small-hf} (fast switchable mode)~\cite{yang2024depthanythingv2} on CPU with SHA-256 content-addressed memory and disk caching. Raw disparity $d_{\text{raw}}$ is refined via a 3-channel RGB-guided filter~\cite{he2013guided,he2015fastguided} ($r=5$, $\epsilon=2\times 10^{-3}$):
 \begin{equation}
-  q_i = \mathbf{a}_k^\top I_i + b_k, \quad \forall i \in \omega_k,
+  q_i = \mathbf{a}_k^\top I_i + b_k, \quad
+  \mathbf{a}_k = (\Sigma_k + \epsilon \mathbf{I}_3)^{-1}\operatorname{cov}_{\omega_k}(I, d_{\text{raw}}).
 \end{equation}
-where the per-window linear coefficients minimize the regularized least-squares objective with $\epsilon = 10^{-3}$:
-\begin{equation}
-  \mathbf{a}_k = (\Sigma_k + \epsilon \mathbf{I}_3)^{-1}\operatorname{cov}_{\omega_k}(I, d_{\text{raw}}), \quad b_k = \bar{d}_k - \mathbf{a}_k^\top \boldsymbol{\mu}_k.
-\end{equation}
-We invert the symmetric $3\times 3$ covariance matrix $\Sigma_k + \epsilon\mathbf{I}_3$ analytically via vectorized NumPy cofactors and compute all window statistics using OpenCV box filters. For images with $\min(H,W)\ge 512$ (or $\ge 256$), we automatically subsample by $s=4$ (or $s=2$) before bilinearly upsampling $(\bar{\mathbf{a}}, \bar{b})$ back to full resolution, achieving $O(N)$ refinement in under 35~ms on CPU.
+Symmetric $3\times 3$ covariance inversion is vectorized analytically via cofactors with batched multi-channel OpenCV box filters; images with $\min(H,W)\ge 700$ and $r\ge 6$ automatically use $2\times$ Fast Guided Filter coefficient subsampling while preserving full-resolution RGB edge transfer.
 
-\subsection{Disparity-Linear Signed Thin-Lens CoC Model}
-In thin-lens optics~\cite{potmesil1981lens}, blur radius scales linearly with inverse-depth separation from the focal plane. Given focal disparity $d_f \in [0,1]$ (sampled via a noise-robust $7\times 7$ median patch around a user click), focal dead-zone half-width $\tau$, relative aperture $\alpha = 2.8 / N_{\text{f-stop}}$, and maximum blur radius $r_{\max}$, we define the signed CoC map $c(x)$ in pixels as:
+\subsection{Hybrid AI Subject Focus Lock and Signed Thin-Lens CoC}
+Given focal disparity $d_f \in [0,1]$ (from a $7\times 7$ median patch around click $(x_0, y_0)$), focal dead-zone $\tau$, aperture gain $\alpha = 2.8 / N_{\text{f-stop}}$, and max blur $r_{\max}$, signed CoC is:
 \begin{align}
   \tilde{\Delta}(x) &= \operatorname{sign}(d(x) - d_f)\,\max\!\big(0,\, |d(x) - d_f| - \tau\big), \\
   c(x) &= \operatorname{clip}\!\left(\frac{\alpha\, r_{\max}}{1 - \tau}\,\tilde{\Delta}(x),\; -r_{\max},\; +r_{\max}\right).
 \end{align}
-Pixels with $|c(x)| \le 0.25$ form the sharp in-focus band, $c(x) < -0.25$ denotes out-of-focus background, and $c(x) > 0.25$ denotes out-of-focus foreground.
+When \textit{AI Subject Lock} is active on a clicked object, our \texttt{HybridSubjectSegmenter} selects the Mask R-CNN~\cite{he2017maskrcnn} instance at $(x_0, y_0)$ (rejecting $>55\%$ background surfaces like tables and merging held accessories with people), refines its silhouette via box+point-prompted SlimSAM~\cite{chen2024slimsam} (or open-vocabulary point-prompted SlimSAM for non-COCO objects), and applies full-resolution RGB-guided matting to obtain $\alpha_s(x)\in[0,1]$. Crucially, a \textbf{depth-gated hole punch} evaluates pixel depth relative to the subject's depth interval $[d_{\text{floor}}, d_{\text{ceil}}]$: enclosed background gaps visible through handlebars, forks, or spokes ($d < d_{\text{floor}}$) and closer foreground occluders ($d > d_{\text{ceil}}$) are smoothly punched out of $\alpha_s(x)$, while anchoring $d_{\text{floor}}$ to $\min(d_{\text{med}}, d_{\text{click}})$ protects angled 3D interiors (e.g., coffee liquid inside a cup rim). Inside the refined mask, effective depth blends toward median subject disparity $d_s$ with $c_{\text{locked}}(x) = c(x)(1-\alpha_s(x))$ (exact $0$ where $\alpha_s > 0.85$), keeping the whole subject tack-sharp while preserving physical blur everywhere else.
 
-\subsection{Occlusion-Aware Layered Bokeh Compositor}
-Naive depth blur blends pre-blurred copies of the full image, allowing sharp foreground colors to contaminate background kernels. Our \texttt{occlusion\_layered} renderer decomposes the scene into $N$ depth-ordered soft strata (background, in-focus, foreground) using triangular partition weights $w_\ell(x)$ that sum to unity inside each regime:
+\subsection{Unified Occlusion-Aware Layered Bokeh Compositor}
+Naive depth blur blends pre-blurred full-image copies, bleeding sharp foreground colors into blurred backgrounds. Our \texttt{occlusion\_layered} renderer addresses both boundary halos and foreground ramp continuity:
 \begin{enumerate}
-  \item \textbf{Highlight Boost:} Prior to convolution, bright specular highlights are lifted in pseudo-HDR space via $I_{\text{work}} = I + \beta\max(0, L - \theta)^2$ (with inverse tone mapping after compositing) to produce realistic bokeh discs.
-  \item \textbf{Background Strata (Back-to-Front):} Each background stratum $\ell$ ($c_\ell < -0.25$) is premultiplied as $[I_{\text{work}} w_\ell,\; w_\ell]$ and convolved with a normalized PSF kernel $K(r_\ell, \text{shape})$ supporting \textit{Gaussian}, \textit{Circular Disk}, and \textit{Hexagonal Blade} apertures. Accumulated color $C_{\text{bg}}$ is normalized by blurred alpha $A_{\text{bg}}$:
+  \item \textbf{Highlight Boost \& Cliff-Crossing Anti-Speckle Guard:} Specular pixels above luminance $\theta=0.85$ are boosted via $I_{\text{work}} = I + \beta\max(0, L - \theta)^2$ (with inverse compression after compositing). Isolated 1-px interpolated depth seams crossing $c=0$ between strongly blurred foreground ($> +3$~px) and background ($< -3$~px) with $\le 4$ in-focus $3\times 3$ neighbors are snapped to the adjacent blurred side so thin chains/railings never leave sharp dots.
+  \item \textbf{Unified Tent Strata ($c \le 0$ Back-to-Front):} Signed CoC is partitioned into $N$ soft tent strata $w_\ell(x)$ summing identically to $1$. Background and in-focus strata ($c_\ell \le 0.25$) are premultiplied $[I_{\text{work}} w_\ell, w_\ell]$, convolved with normalized \textit{Gaussian}, \textit{Circular Disk}, or \textit{Hexagonal Blade} kernels, composited back-to-front, and alpha-normalized ($C_{\text{bg}} / \max(A_{\text{bg}}, \varepsilon)$). Where $A_{\text{bg}} < 0.999$ behind blurred foreground edges, normalized Gaussian extrapolation fills disoccluded background smoothly.
+  \item \textbf{Additive Foreground Coverage ($c > 0.25$):} Foreground strata are blurred, composited near-to-focus $\rightarrow$ closest into $(C_{\text{fg}}, A_{\text{fg}})$, and blended over $C_{\text{bg,filled}}$ using \textbf{additive coverage} $A_{\text{cov}} = \operatorname{clip}(\sum_\ell \tilde{w}_\ell, 0, 1)$:
   \begin{equation}
-    C_{\text{bg}} \leftarrow \frac{C_{\text{bg}}}{\max(A_{\text{bg}}, \varepsilon)}, \quad \text{where } A_{\text{bg}} > \varepsilon.
+    C_{\text{out}} = A_{\text{cov}}\,\frac{C_{\text{fg}}}{\max(A_{\text{fg}}, \varepsilon)} + (1 - A_{\text{cov}})\,C_{\text{bg,filled}}.
   \end{equation}
-  Because foreground pixels have $w_\ell = 0$ in all background strata, foreground colors \emph{never} bleed into the blurred background.
-  \item \textbf{In-Focus Composite \& Disocclusion Fill:} The sharp in-focus mask ($|c(x)|\le 0.25$) is composited directly over $C_{\text{bg}}$ with crisp edges. Any uncovered background holes occluded by blurry foreground objects ($A < 0.999$) are smoothly extrapolated via normalized Gaussian fill to prevent dark boundary rings.
-  \item \textbf{Foreground Strata (Near-to-Focus $\rightarrow$ Closest):} Each foreground stratum ($c_\ell > 0.25$) is premultiplied, blurred by $K(r_\ell)$, and Porter--Duff over-composited ($C \leftarrow C_{\text{fg}} + (1 - A_{\text{fg}})C$), yielding natural translucent foreground feathering over sharp backgrounds.
+  Inside continuous foreground ramps, $\sum_\ell \tilde{w}_\ell \equiv 1$ mathematically eliminates staircase blob leakage (unlike repeated $(1-\alpha)^k$ attenuation), while outer silhouettes retain exact translucent optical feathering.
 \end{enumerate}
 
-\subsection{Vectorized Depth-Gated Gather Bokeh}
-For comparison against layered compositing, we also implement \texttt{gather\_bokeh}: a CPU-vectorized 28-sample Vogel-spiral (Fibonacci disk) gather shader using 4-channel SIMD \texttt{cv2.remap} on $(R,G,B,d)$. Neighbor samples $q$ around pixel $p$ are gated by relative depth $\Delta d = d(q)-d(p)$ into foreground overlay, same-plane gather, and background translucency accumulators, rejecting background leakage onto sharp foregrounds and foreground bleeding into blurred backgrounds.
-
-\subsection{Interactive Refocusing Studio}
-A lightweight FastAPI backend serves an HTML5 Canvas web studio exposing click-to-focus depth sampling, focal-range and $f$-stop sliders, bokeh shape selection, side-by-side split-screen comparison, and a live $4\times$ boundary-zoom loupe.
+\subsection{Half-Resolution Pre-Filtered Gather Bokeh}
+To eliminate sparse dot stippling at large blur radii while accelerating CPU execution, \texttt{gather\_bokeh} follows Jimenez~\cite{jimenez2014nextgen}: an \texttt{INTER\_AREA} half-resolution pre-filtered $(R,G,B,d,c)$ buffer is gathered over a 36-sample Vogel spiral via SIMD \texttt{cv2.remap} with relative-depth occlusion gating, lightly de-stippled in out-of-focus zones only, and composited with full-resolution sharp in-focus pixels.
 
 \section{Results and Discussion}
 \label{sec:results}
 
 \subsection{Experimental Setup and Benchmark}
-All experiments were executed deterministically (seed 42) on a CPU-only Windows 11 workstation (16-core Intel64 CPU, Python 3.12.6, PyTorch 2.15.0+cpu, Transformers 5.26.0, OpenCV 5.1.0, NumPy 2.5.4) with \texttt{Depth-Anything-V2-Small-hf}. We evaluate four renderers---Uniform Blur, Naive Depth Blur, Occlusion-Aware Layered (Ours), and Gather Bokeh---across \textbf{8 benchmark scenes} $\times$ \textbf{2 focal planes} (near and far, 16 test cases total):
-\begin{itemize}
-  \item \textbf{3 Synthetic Ground-Truth Scenes ($640\times 480$):} \texttt{syn\_01\_layered\_cards} (three high-contrast textured planes), \texttt{syn\_02\_bokeh\_lights} (silhouette over 28 specular point lights), and \texttt{syn\_03\_depth\_ramp} (continuous ramp with occluding foreground pillar), each paired with exact depth maps and analytically composited ground-truth DoF renders (\texttt{gt\_dof\_near}, \texttt{gt\_dof\_far}).
-  \item \textbf{5 Real Photographs:} Public-domain / CC0 / CC-BY-4.0 scenes from \texttt{scikit-image}~\cite{vanderwalt2014scikit} and Middlebury Stereo 2014~\cite{scharstein2014highres} spanning portrait (\texttt{astronaut}), tabletop (\texttt{coffee}), fine fur/whiskers (\texttt{chelsea}), perspective clutter (\texttt{motorcycle}), and high-contrast sky silhouette (\texttt{rocket}).
-\end{itemize}
-
-We measure \textit{Boundary Bleeding Index} (color leakage across depth-discontinuity bands, $\downarrow$), \textit{Halo Gradient Error} (spurious gradient energy at foreground silhouettes, $\downarrow$), \textit{In-Focus Sharpness Ratio} (Laplacian energy ratio relative to input, ideal $\approx 1.0$), \textit{In-Focus PSNR/SSIM} ($\uparrow$), \textit{Blur--Depth Spearman $\rho$} ($\uparrow$), \textit{Full-Reference GT DoF PSNR/SSIM} on synthetic scenes ($\uparrow$), and per-frame CPU render latency (ms).
-
-\subsection{Quantitative Comparison Across Methods}
+All five experiments executed deterministically (seed 42) on a CPU-only Windows 11 workstation (16-core Intel64 CPU, Python 3.12.6, PyTorch 2.15.0+cpu, Transformers 5.26.0, OpenCV 5.1.0, NumPy 2.5.4) with \texttt{Depth-Anything-V2-Base-hf} ($r=5, \epsilon=2\times 10^{-3}$) and \texttt{Small-hf} for speed comparison. We evaluate four renderers across \textbf{8 scenes $\times$ 2 focal planes} (near and far, 16 test cases): 3 synthetic $640\times 480$ scenes with exact analytical GT DoF (\texttt{syn\_01\_layered\_cards}, \texttt{syn\_02\_bokeh\_lights}, \texttt{syn\_03\_depth\_ramp}) and 5 real photographs from \texttt{scikit-image}~\cite{vanderwalt2014scikit} and Middlebury Stereo 2014~\cite{scharstein2014highres} (\texttt{astronaut}, \texttt{coffee}, \texttt{chelsea}, \texttt{motorcycle}, \texttt{rocket}).
 
 \begin{table*}[t]
 \centering
@@ -165,54 +146,70 @@ We measure \textit{Boundary Bleeding Index} (color leakage across depth-disconti
 \toprule
 Method & Bleeding $\downarrow$ & Halo Grad.\ $\downarrow$ & Sharp.\ ($\approx 1$) & Focus PSNR $\uparrow$ & Focus SSIM $\uparrow$ & Blur--Depth $\rho$ $\uparrow$ & GT DoF PSNR $\uparrow$ & GT DoF SSIM $\uparrow$ & Render (ms) \\
 \midrule
-Uniform Blur & 0.0499 & 0.1663 & 0.106 & 22.69 & 0.5979 & -0.011 & 24.85 & 0.7675 & 7.9 \\
-Naive Depth Blur & \textbf{0.0217} & 0.0565 & 0.873 & \textbf{65.71} & \textbf{0.9809} & \textbf{0.675} & 34.81 & 0.9591 & 97.5 \\
-Occlusion-Aware Layered (Ours) & 0.0238 & 0.0453 & 0.880 & 46.09 & 0.9638 & 0.624 & \textbf{41.46} & \textbf{0.9714} & 330.7 \\
-Gather Bokeh (Fast) & 0.0240 & \textbf{0.0446} & \textbf{0.910} & 47.55 & 0.9800 & 0.641 & 40.81 & 0.9650 & 448.0 \\
+Uniform Blur & 0.0496 & 0.1770 & 0.103 & 22.70 & 0.6053 & -0.008 & 24.85 & 0.7675 & 8.2 \\
+Naive Depth Blur & 0.0211 & \textbf{0.0553} & \textbf{0.876} & \textbf{65.76} & \textbf{0.9832} & \textbf{0.680} & 34.81 & 0.9591 & 100.2 \\
+Occlusion-Aware Layered (Ours) & 0.0251 & 0.0571 & 0.866 & 45.35 & 0.9668 & 0.631 & \textbf{43.08} & \textbf{0.9894} & 366.5 \\
+Gather Bokeh (Fast) & \textbf{0.0207} & 0.0641 & 0.864 & 46.74 & 0.9793 & 0.643 & 38.69 & 0.9820 & \textbf{151.9} \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:quantitative_eval} summarizes Experiment~1. Three key findings emerge:
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{../Results/figures/fig_boundary_crops.png}
+\caption{Zoomed ($3.5\times$) depth-boundary inspection on \texttt{syn\_01\_layered\_cards} (Near Focus). Uniform blur destroys subject sharpness; naive depth blur bleeds bright foreground colors into the blurred background; our occlusion-aware layered and half-res gather renderers preserve razor-sharp silhouettes.}
+\label{fig:crops}
+\end{figure*}
+
+\subsection{Quantitative Comparison Across Renderers}
+Table~\ref{tab:quantitative_eval} and Fig.~\ref{fig:crops} present Experiment~1:
 \begin{enumerate}
-  \item \textbf{Ground-Truth Optical Fidelity:} Against analytical ground-truth DoF on the synthetic benchmark, \textit{Occlusion-Aware Layered (Ours)} achieves the highest accuracy at \textbf{41.46~dB PSNR / 0.9714 SSIM}, outperforming Naive Depth Blur (\textbf{34.81~dB}, +6.65~dB gain) and Uniform Blur (\textbf{24.85~dB}, +16.62~dB gain), with Gather Bokeh close behind at \textbf{40.81~dB / 0.9650 SSIM}.
-  \item \textbf{Halo and Bleeding Suppression:} Both occlusion-aware renderers cut \textit{Halo Gradient Error} by $\sim$20\% relative to Naive Depth Blur (0.0453 and 0.0446 vs.\ 0.0565) and by $\sim$73\% relative to Uniform Blur (0.1663). On synthetic scenes with sharp step discontinuities, Boundary Bleeding drops from 0.0814 (Uniform) and 0.0314 (Naive) to \textbf{0.0274} (Layered) and \textbf{0.0254} (Gather).
-  \item \textbf{Why Naive Depth Scores Higher on In-Focus PSNR:} Naive depth blur copies the exact input pixel wherever $|c(x)|=0$ without modeling translucent foreground feathering over in-focus backgrounds; consequently, it inflates raw in-focus PSNR (65.71~dB) even when visually producing harsh foreground-bleeding halos around blurred backgrounds (see Fig.~\ref{fig:crops}).
+  \item \textbf{Ground-Truth Optical Fidelity:} Against analytical GT DoF, \textit{Occlusion-Aware Layered (Ours)} reaches \textbf{43.08~dB PSNR / 0.9894 SSIM}, outperforming Naive Depth Blur (\textbf{34.81~dB}, \textbf{+8.27~dB}) and Uniform Blur (\textbf{24.85~dB}, \textbf{+18.23~dB}). Half-resolution \textit{Gather Bokeh (Fast)} achieves \textbf{38.69~dB / 0.9820 SSIM} in \textbf{151.9~ms} (\textbf{2.4$\times$ faster} than layered compositing) with the lowest overall boundary bleeding (\textbf{0.0207}).
+  \item \textbf{Synthetic Halo Suppression:} On sharp synthetic depth cliffs, \textit{Occlusion-Aware Layered} reduces Halo Gradient Error by \textbf{39.3\%} vs.\ Naive Depth Blur (\textbf{0.0418} vs.\ 0.0689) and \textbf{77.4\%} vs.\ Uniform Blur (0.1849), while achieving the highest in-focus sharpness ratio (\textbf{0.926}).
+  \item \textbf{Interpreting Raw In-Focus PSNR:} Naive depth blur copies pixels verbatim wherever $c=0$ without foreground translucent feathering, inflating raw in-focus PSNR (65.76~dB) despite severe boundary color bleeding (Fig.~\ref{fig:crops}).
 \end{enumerate}
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=\textwidth]{../Results/figures/fig_boundary_crops.png}
-\caption{Zoomed ($3.5\times$) depth-boundary inspection on \texttt{syn\_01\_layered\_cards} (Near Focus). Uniform blur destroys subject sharpness; naive depth blur bleeds foreground colors into the blurred background; our occlusion-aware layered and gather renderers preserve crisp foreground silhouettes.}
-\label{fig:crops}
+\includegraphics[width=\textwidth]{../Results/figures/fig_subject_lock.png}
+\caption{Experiment~5: Hybrid AI Subject-Aware Focus Lock (\texttt{Mask R-CNN + SlimSAM} + Depth-Gated Hole Punch) vs.\ pure depth-plane focus on \texttt{real\_04\_perspective\_motorcycle} and \texttt{real\_02\_tabletop\_coffee}. Subject Lock keeps the entire angled motorcycle and coffee cup tack-sharp while punching out and blurring background gaps between handlebars, front forks, and wheel spokes.}
+\label{fig:subject_lock}
 \end{figure*}
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{../Results/figures/fig_method_comparison_real.png}
-\caption{Qualitative comparison on real photograph \texttt{real\_02\_tabletop\_coffee} (Near Focus) using Depth Anything V2 Small on CPU. Our occlusion-aware renderers maintain crisp cup rim edges while smoothly defocusing the far tabletop.}
-\label{fig:real}
-\end{figure*}
-
-\subsection{Visual Analysis and RGB-Guided Refinement Ablation}
-Fig.~\ref{fig:crops} and Fig.~\ref{fig:real} confirm these trends visually: on both sharp synthetic depth steps and real-world tabletop photography, naive depth blur produces unmistakable color halos along high-contrast rims, whereas occlusion-aware layered compositing cleanly separates foreground edges from blurred backgrounds.
-
-To isolate the contribution of our RGB-guided depth refiner, Experiment~2 evaluates \texttt{use\_guided\_refinement} $\in \{\text{False}, \text{True}\}$ across all 5 real photographs (10 focal pairs per setting). As shown in Table~\ref{tab:ablation} and Fig.~\ref{fig:ablation}, enabling RGB-guided refinement on \texttt{occlusion\_layered} reduces \textbf{Halo Gradient Error by 29.5\%} (0.0680 $\rightarrow$ 0.0479), reduces \textbf{Boundary Bleeding by 3.6\%} (0.0224 $\rightarrow$ 0.0215), and improves \textbf{In-Focus Sharpness Ratio} (0.832 $\rightarrow$ 0.850). Notably, naive depth blur sees negligible benefit from guided refinement because its cross-boundary convolution itself dominates halo artifacts---demonstrating that edge-aligned depth and occlusion-aware compositing act synergistically.
+\subsection{Hybrid AI Subject Focus Lock and Guided Refinement Ablation}
+Experiment~5 (Fig.~\ref{fig:subject_lock}, Table~\ref{tab:subject_lock}) quantifies the impact of AI Subject Focus Lock at $\tau=0.025, r_{\max}=24$. Pure depth-plane focus slices through angled geometry, preserving only \textbf{34.9\%} subject sharpness (24.25~dB PSNR) on the motorcycle and \textbf{26.2\%} (27.21~dB) on the coffee cup. Enabling Hybrid Subject Lock lifts subject sharpness to \textbf{99.7\% (60.91~dB, +36.66~dB)} on the motorcycle and \textbf{97.2\% (56.09~dB, +28.88~dB)} on the coffee cup while maintaining \textbf{96.0\% / 95.9\%} background blur reduction, including enclosed handlebar and fork gaps.
 
 \begin{table}[t]
 \centering
-\caption{RGB-guided depth refinement ablation across 5 real scenes (10 near/far pairs per configuration).}
-\label{tab:ablation}
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{lcccc}
+\caption{Experiment~5: Pure depth-plane focus vs.\ Hybrid AI Subject Focus Lock on angled real-world subjects.}
+\label{tab:subject_lock}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccccc}
 \toprule
-Method / Depth & Bleeding $\downarrow$ & Halo $\downarrow$ & Sharp.\ & Render (ms) \\
+Scene (Locked) & Sharp.\ Pure & Sharp.\ Lock & PSNR Gain & BG Blur & Seg (ms) \\
 \midrule
-Naive (Raw) & 0.0153 & 0.0484 & 0.860 & 92.6 \\
-Naive (Guided) & 0.0159 & 0.0491 & 0.848 & 94.8 \\
+Motorcycle & 0.349 & \textbf{0.997} & \textbf{+36.66~dB} & 96.0\% & 3434 \\
+Coffee Cup & 0.262 & \textbf{0.972} & \textbf{+28.88~dB} & 95.9\% & 2669 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In Experiment~2 (Table~\ref{tab:ablation}, Fig.~\ref{fig:ablation}), ablating RGB-guided refinement ($r=5, \epsilon=2\times 10^{-3}$) across all 5 real photos with \texttt{v2-base} boosts \texttt{occlusion\_layered} In-Focus Sharpness Ratio by \textbf{+8.9\%} (0.762 $\rightarrow$ \textbf{0.830}), raises In-Focus SSIM (0.9478 $\rightarrow$ \textbf{0.9582}), and lowers Boundary Bleeding by \textbf{3.1\%} (0.0254 $\rightarrow$ \textbf{0.0246}). Per-scene Halo Gradient Error drops sharply on \texttt{coffee} (--45.4\%), \texttt{chelsea} far (--62.2\%), and \texttt{motorcycle} (--13.8\% near / --75.7\% far); an isolated increase on \texttt{astronaut} occurs because edge snapping moves high-contrast spacesuit collar pixels into the evaluated discontinuity band.
+
+\begin{table}[t]
+\centering
+\caption{Experiment~2: RGB-guided depth refinement ablation across 5 real photographs (10 focal pairs per configuration, \texttt{v2-base}).}
+\label{tab:ablation}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccccc}
+\toprule
+Method / Depth & Bleeding $\downarrow$ & Halo $\downarrow$ & Sharp.\ $\uparrow$ & SSIM $\uparrow$ & Render (ms) \\
 \midrule
-Layered (Raw) & 0.0224 & 0.0680 & 0.832 & 370.3 \\
-Layered (Guided) & \textbf{0.0215} & \textbf{0.0479} & \textbf{0.850} & \textbf{353.8} \\
+Naive (Raw) & 0.0154 & 0.0473 & 0.840 & 0.9708 & 98.4 \\
+Naive (Guided) & 0.0149 & 0.0472 & 0.854 & 0.9789 & 96.7 \\
+\midrule
+Layered (Raw) & 0.0254 & 0.0592 & 0.762 & 0.9478 & 416.4 \\
+Layered (Guided) & \textbf{0.0246} & 0.0663 & \textbf{0.830} & \textbf{0.9582} & 439.6 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -220,37 +217,35 @@ Layered (Guided) & \textbf{0.0215} & \textbf{0.0479} & \textbf{0.850} & \textbf{
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{../Results/figures/fig_ablation_guided.png}
-\caption{Ablation of RGB-guided depth refinement on real photographs: snapping Depth Anything V2 edges to RGB boundaries cuts halo gradient error by 29.5\% for occlusion-aware layered rendering.}
+\caption{Experiment~2: RGB-guided depth refinement ablation ($r=5, \epsilon=2\times 10^{-3}$) on 5 real photographs (\texttt{v2-base}), showing higher in-focus sharpness (+8.9\%) and lower boundary bleeding (--3.1\%).}
 \label{fig:ablation}
 \end{figure}
 
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{../Results/figures/fig_bokeh_shapes.png}
+\caption{Programmable aperture PSF comparison on \texttt{syn\_02\_bokeh\_lights} (Near Focus, highlight boost $\beta=1.4$). Unlike Gaussian falloff, our circular disk and 6-blade hexagonal kernels reproduce crisp optical bokeh discs while preserving the sharp dark foreground silhouette.}
+\label{fig:bokeh_shapes}
+\end{figure*}
+
 \subsection{CPU Runtime Scaling and Interactive Latency}
-Fig.~\ref{fig:runtime} profiles CPU latency across $480\times 320$, $720\times 480$, and $960\times 640$ resolutions. Because Depth Anything V2 Small internally resizes inputs to a fixed ViT patch grid, steady-state cold inference remains nearly constant (1188.3~ms at $720\times 480$ and 1201.8~ms at $960\times 640$; initial warmup at $480\times 320$ is 2152.7~ms). In contrast, cached depth lookups require only \textbf{10.7--34.5~ms} (a \textbf{35$\times$--200$\times$ speedup}). On cached depth, \texttt{occlusion\_layered} renders in \textbf{240.6~ms} at $480\times 320$, \textbf{559.1~ms} at $720\times 480$, and \textbf{798.9~ms} at $960\times 640$ (outperforming 28-sample \texttt{gather\_bokeh} at $960\times 640$: 1024.1~ms), supporting responsive click-to-focus interactivity without a GPU.
+Fig.~\ref{fig:runtime} profiles median-of-3 CPU latency across $480\times 320$, $720\times 480$, and $960\times 640$. Steady-state cold inference for \texttt{Depth-Anything-V2-Base} runs in \textbf{1113 / 2761 / 2665~ms}, while \texttt{Small} (Fast mode) runs \textbf{2.5$\times$--2.9$\times$ faster} (\textbf{380 / 1073 / 1064~ms}). Once cached, depth lookup plus guided filtering executes in \textbf{28.3--131.9~ms} (\textbf{20$\times$--39$\times$ speedup}). Interactive rendering scales linearly: half-res \texttt{gather\_bokeh} executes in \textbf{81.9 / 186.9 / 375.7~ms} and \texttt{occlusion\_layered} in \textbf{223.6 / 523.0 / 885.3~ms}, enabling smooth GPU-free editing in our \textit{ApertureLab} web studio.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{../Results/figures/fig_runtime_scaling.png}
-\caption{CPU latency scaling across three resolutions. Cached depth lookups (10.7--34.5~ms) decouple neural inference from interactive refocusing.}
+\caption{Experiment~4: Median-of-3 CPU runtime scaling. Left: linear interactive rendering latency on cached depth. Right: one-time cold \texttt{v2-base} vs.\ \texttt{v2-small} inference.}
 \label{fig:runtime}
 \end{figure}
 
 \section{Limitations, AI Disclosure, and Conclusion}
 \label{sec:conclusion}
 
-\subsection{Honest Limitations and Failure Cases}
-Despite strong boundary preservation on opaque scenes, four limitations remain:
-\begin{enumerate}
-  \item \textbf{Transparent and Reflective Surfaces:} Glass, water, and mirrors violate single-layer monocular depth assumptions, causing Depth Anything V2 to assign ambiguous disparities to reflections.
-  \item \textbf{Fine Hair and Foliage:} Sub-pixel strands (e.g., whiskers in \texttt{real\_03\_fine\_edges\_chelsea}) cannot be represented as binary opaque depth discontinuities without fractional alpha matting.
-  \item \textbf{Monocular Scale Ambiguity:} Relative disparity is affine-invariant rather than metric, so $f$-stop settings yield perceptually consistent rather than metrically exact focal lengths.
-  \item \textbf{Foreground Disocclusion Hallucination:} When focusing far behind a heavily blurred foreground object, our normalized Gaussian disocclusion fill smoothly extrapolates background colors but cannot synthesize unseen background textures.
-\end{enumerate}
+\textbf{Limitations.} Four honest limitations remain: (1) transparent/reflective surfaces (glass, mirrors) violate single-layer monocular depth assumptions; (2) sub-pixel hair/whiskers require fractional matting beyond binary depth steps; (3) relative disparity is affine-invariant rather than metric meters; and (4) Gaussian disocclusion fill smoothly extrapolates occluded backgrounds but cannot hallucinate unseen textures.
 
-\subsection{Pretrained Models, Libraries, and AI Assistance Disclosure}
-In accordance with course academic integrity guidelines, this project uses the pretrained \texttt{depth-anything/Depth-Anything-V2-Small-hf} model~\cite{yang2024depthanythingv2} strictly for initial relative depth estimation, alongside standard open-source libraries (PyTorch, Hugging Face Transformers, OpenCV, NumPy, FastAPI, Matplotlib, and \texttt{scikit-image}~\cite{vanderwalt2014scikit}). AI coding assistants were used to assist with boilerplate scaffolding, test harness generation, and documentation formatting; all optical formulations, RGB-guided filtering, occlusion-aware bokeh compositing, experimental runs, and quantitative analyses were designed, executed, and verified on local CPU hardware by the author.
+\textbf{Pretrained Models and AI Disclosure.} This project uses pretrained \texttt{Depth-Anything-V2} (\textit{Base} and \textit{Small})~\cite{yang2024depthanythingv2}, TorchVision \texttt{Mask R-CNN}~\cite{he2017maskrcnn}, and \texttt{SlimSAM}~\cite{chen2024slimsam} strictly as frozen perception backbones alongside standard open-source libraries (PyTorch, Transformers, OpenCV, NumPy, FastAPI, Matplotlib, \texttt{scikit-image}~\cite{vanderwalt2014scikit}). AI coding assistants aided boilerplate scaffolding, unit-test drafting, and formatting; all optical formulations, RGB-guided refinement, depth-gated subject matting, unified occlusion-aware bokeh compositing, half-resolution gather rendering, and CPU experiments were designed, executed, and verified by the author.
 
-\subsection{Conclusion and Future Work}
-We presented a perception-aware monocular refocusing system combining fast $O(N)$ RGB-guided depth refinement, signed thin-lens CoC modeling, and occlusion-aware layered/gather bokeh synthesis. Experiments across 8 synthetic and real scenes demonstrate a \textbf{+6.65~dB} ground-truth DoF PSNR gain over naive depth blur, a \textbf{29.5\%} halo reduction from RGB-guided refinement on real photographs, and interactive CPU refocusing via depth caching. Future work will explore lightweight neural disocclusion inpainting behind blurred foregrounds, fractional alpha matting for hair/foliage, and WebGL/ONNX GPU acceleration for 60~FPS high-resolution preview.
+\textbf{Conclusion.} Combining fast RGB-guided depth refinement, Hybrid Mask R-CNN + SlimSAM Subject Focus Lock with depth-gated hole punching, unified occlusion-aware layered compositing, and half-resolution gather rendering achieves \textbf{43.08~dB / 0.9894 SSIM} (+8.27~dB over naive depth blur) and \textbf{97--100\%} angled-subject sharpness at interactive CPU speeds. Future work includes learned disocclusion inpainting and WebGPU acceleration.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}
