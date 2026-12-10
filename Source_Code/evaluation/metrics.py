@@ -8,7 +8,11 @@ Implements metrics directly aligned with the Topic 07 evaluation rubric
 - ``compute_halo_gradient_error``: Measures spurious gradient halo / edge-ringing
   magnitude along in-focus silhouettes (lower = fewer halo artifacts).
 - ``compute_focus_quality``: Computes ``(in_focus_sharpness_ratio, in_focus_psnr_db,
-  in_focus_ssim)`` inside the in-focus mask ``|coc_map| <= 0.5``.
+  in_focus_ssim)`` inside the *unoccluded* in-focus mask ``|coc_map| <= 0.5``.
+- ``compute_foreground_scatter_mask``: Pixels within ``coc(q)`` of any blurred foreground
+  point ``q``. Correct thin-lens optics legitimately change these pixels (foreground bokeh
+  spreads over them), so every no-reference metric excludes them; otherwise the metrics
+  would score ground-truth DoF renders as "bleeding" and reward occlusion-unaware blur.
 - ``compute_blur_depth_correlation``: Spearman rank correlation between local
   high-frequency attenuation and mean ``|coc_map|`` across image patches
   (higher = stronger depth-dependent blur fidelity).
@@ -26,6 +30,7 @@ from skimage.metrics import structural_similarity
 
 from refocus.io_utils import validate_depth_map, validate_rgb_image
 from refocus.optics.refinement import detect_depth_discontinuities
+from refocus.renderers.kernels import convolve_psf, make_bokeh_kernel
 from refocus.types import FloatImage, FloatMap, MetricReport
 
 _EPS = 1e-8
@@ -93,37 +98,114 @@ def _safe_ssim_win_size(h: int, w: int, preferred: int = 7) -> int:
     return max(3, win)
 
 
+def compute_foreground_scatter_mask(
+    coc_map: FloatMap,
+    infocus_threshold: float = 0.5,
+    slack_px: float = 1.0,
+) -> np.ndarray:
+    """Return pixels that a blurred foreground legitimately scatters light over.
+
+    In a physically correct thin-lens render, every out-of-focus foreground point ``q``
+    (``coc(q) > infocus_threshold``) spreads over a disk of radius ``coc(q)``, so it
+    partially *covers* nearby sharp or background pixels. Those pixels must not be
+    scored as "bleeding" or "lost focus" — otherwise the metric rewards renderers that
+    ignore foreground occlusion and penalizes ground-truth optics.
+
+    The mask is ``{p : exists q, |p - q| <= coc(q) + slack_px}``, computed exactly per
+    integer-radius bin with Euclidean distance transforms (``O(N)`` per bin).
+    """
+    coc = np.asarray(coc_map, dtype=np.float32)
+    fg = coc > np.float32(infocus_threshold)
+    reach = np.zeros(coc.shape, dtype=bool)
+    if not np.any(fg):
+        return reach
+
+    max_r = int(np.ceil(float(coc[fg].max())))
+    bins = np.clip(np.ceil(coc), 0, max_r).astype(np.int32)
+    for r in np.unique(bins[fg]):
+        src = fg & (bins == r)
+        if not np.any(src):
+            continue
+        # distanceTransform measures distance to the nearest ZERO pixel -> invert source mask
+        dist = cv2.distanceTransform(
+            np.where(src, 0, 255).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE
+        )
+        reach |= dist <= (float(r) + float(slack_px))
+    return reach
+
+
+def _sharp_ring_beyond_scatter(
+    band_mask: np.ndarray,
+    coc: FloatMap,
+    eligible: np.ndarray,
+    ring_width_px: float = 3.0,
+) -> np.ndarray:
+    """Eligible pixels within ``max(fg coc) + ring_width_px`` of the depth-edge band."""
+    fg = coc > np.float32(0.5)
+    if not np.any(band_mask) or not np.any(eligible):
+        return np.zeros(coc.shape, dtype=bool)
+    reach = (float(coc[fg].max()) if np.any(fg) else 0.0) + float(ring_width_px)
+    dist = cv2.distanceTransform(
+        np.where(band_mask, 0, 255).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE
+    )
+    return eligible & (dist <= reach)
+
+
 def _side_isolated_blur(
     original_rgb: FloatImage,
     side_mask: np.ndarray,
-    sigma: float,
+    radius: float,
 ) -> tuple[FloatImage, np.ndarray]:
-    """Compute normalized Gaussian blur restricted strictly to ``side_mask`` pixels.
+    """Normalized thin-lens disk blur restricted strictly to ``side_mask`` pixels.
 
     This represents the ideal color distribution on one side of a depth discontinuity
-    when no color leaks across the boundary from the opposite depth plane.
+    when no color leaks across the boundary from the opposite depth plane. The PSF is
+    the thin-lens Circle of Confusion itself (a uniform disk of radius ``radius``), so the
+    reference is renderer-agnostic rather than matching any one method's blur kernel.
     """
     mask_f = side_mask.astype(np.float32)
-    sigma_clamped = float(np.clip(sigma, 0.75, 12.0))
-    premult = original_rgb * mask_f[..., None]
-    blur_rgb = cv2.GaussianBlur(
-        premult,
-        ksize=(0, 0),
-        sigmaX=sigma_clamped,
-        sigmaY=sigma_clamped,
-        borderType=cv2.BORDER_REFLECT_101,
-    )
-    blur_w = cv2.GaussianBlur(
-        mask_f,
-        ksize=(0, 0),
-        sigmaX=sigma_clamped,
-        sigmaY=sigma_clamped,
-        borderType=cv2.BORDER_REFLECT_101,
-    )
+    kernel = make_bokeh_kernel(float(np.clip(radius, 1.0, 40.0)), "disk")
+    premult = np.empty((*mask_f.shape, 4), dtype=np.float32)
+    premult[..., :3] = original_rgb * mask_f[..., None]
+    premult[..., 3] = mask_f
+    blurred = convolve_psf(premult, kernel)
+    blur_rgb = blurred[..., :3]
+    blur_w = blurred[..., 3]
     valid = blur_w > 1e-4
     safe_w = np.where(valid, blur_w, 1.0)[..., None]
     expected = np.where(valid[..., None], blur_rgb / safe_w, original_rgb).astype(np.float32)
     return np.ascontiguousarray(np.clip(expected, 0.0, 1.0), dtype=np.float32), valid
+
+
+def _ideal_boundary_reference(
+    original_rgb: FloatImage,
+    coc: FloatMap,
+    eval_mask: np.ndarray,
+    max_levels: int = 8,
+) -> FloatImage:
+    """Occlusion-correct reference around depth edges (no foreground present).
+
+    In-focus pixels keep their original color; blurred-background pixels (``coc < -0.5``)
+    receive a side-isolated thin-lens disk blur of the background alone, with the disk
+    radius chosen per pixel from up to ``max_levels`` quantized ``|coc|`` levels found in
+    ``eval_mask``. Foreground pixels are left untouched (callers exclude their scatter).
+    """
+    ideal = original_rgb.copy()
+    bg_mask = coc < np.float32(-0.5)
+    targets = eval_mask & bg_mask
+    if not np.any(targets):
+        return ideal
+    radii = np.abs(coc[targets]).astype(np.float64)
+    levels = np.unique(np.round(np.quantile(radii, np.linspace(0.0, 1.0, max_levels)), 1))
+    nearest = np.abs(np.abs(coc)[..., None] - levels[None, None, :].astype(np.float32)).argmin(-1)
+    for i, r in enumerate(levels):
+        sel = targets & (nearest == i)
+        if not np.any(sel):
+            continue
+        blurred, valid = _side_isolated_blur(original_rgb, bg_mask, radius=float(r))
+        sel &= valid
+        ideal[sel] = blurred[sel]
+    return ideal
 
 
 def compute_boundary_bleeding_index(
@@ -140,12 +222,14 @@ def compute_boundary_bleeding_index(
     Uses ``detect_depth_discontinuities(depth_map)`` to isolate the transition band
     around depth edges and measures:
     1. **Blurred-background side** (``coc < -0.5`` inside the boundary band): L1 color
-       deviation from the side-isolated expected background blur (penalizes foreground
-       color leaking into the blurred background, e.g., naive depth blur).
+       deviation from the side-isolated thin-lens disk blur of the background alone
+       (penalizes foreground color leaking into the blurred background, e.g., naive blur).
     2. **Sharp-foreground / unoccluded in-focus side** (``|coc| <= 0.5`` inside the
-       boundary band, excluding pixels occluded by a closer blurred foreground): L1 color
-       deviation from ``original_rgb`` (penalizes background blur leaking onto sharp
-       foreground silhouettes, e.g., uniform blur).
+       boundary band): L1 color deviation from ``original_rgb`` (penalizes background blur
+       leaking onto sharp foreground silhouettes, e.g., uniform blur).
+    Pixels inside :func:`compute_foreground_scatter_mask` are excluded from both, since a
+    blurred foreground physically covers them. When that leaves no boundary pixels, the
+    first unoccluded sharp ring beyond the foreground's blur reach is scored instead.
     3. When ``gt_dof_rgb`` is provided, incorporates direct boundary-band MAE against
        the ground-truth DoF render.
 
@@ -168,36 +252,28 @@ def compute_boundary_bleeding_index(
     if not np.any(band_mask):
         return 0.0
 
+    # Pixels legitimately covered by a blurred foreground's scattered disk (radius = coc).
+    # These are excluded from both components: correct optics *should* change them.
+    fg_blur_mask = coc > 0.5
+    fg_scatter = compute_foreground_scatter_mask(coc, infocus_threshold=0.5)
+
     # Component 1: Blurred background adjacent to closer objects (coc < -0.5)
     bg_blur_mask = coc < -0.5
-    bg_band = band_mask & bg_blur_mask
+    bg_band = band_mask & bg_blur_mask & (~fg_scatter)
 
-    # Component 2: In-focus pixels adjacent to out-of-focus regions (|coc| <= 0.5)
-    # Exclude sharp background pixels directly adjacent to blurred foreground (coc > 0.5),
-    # because physically accurate foreground bokeh should partially scatter over them.
+    # Component 2: Unoccluded in-focus pixels adjacent to out-of-focus regions (|coc| <= 0.5)
     sharp_mask = np.abs(coc) <= 0.5
-    fg_blur_mask = coc > 0.5
-    if np.any(fg_blur_mask):
-        k = 2 * max(1, int(band_width)) + 1
-        dil_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-        near_blurred_fg = cv2.dilate(fg_blur_mask.astype(np.uint8), dil_kernel) > 0
-        sharp_band = band_mask & sharp_mask & (~near_blurred_fg)
-    else:
-        sharp_band = band_mask & sharp_mask
+    sharp_band = band_mask & sharp_mask & (~fg_scatter)
 
     weighted_err_sum = 0.0
     total_pixels = 0
 
     if np.any(bg_band):
-        med_coc = float(np.median(np.abs(coc[bg_band])))
-        sigma = max(1.0, 0.5 * med_coc)
-        expected_bg, valid_bg = _side_isolated_blur(orig, bg_blur_mask, sigma=sigma)
-        eval_bg = bg_band & valid_bg
-        if np.any(eval_bg):
-            bg_err = float(np.mean(np.abs(ref[eval_bg] - expected_bg[eval_bg])))
-            n_bg = int(np.count_nonzero(eval_bg))
-            weighted_err_sum += bg_err * n_bg
-            total_pixels += n_bg
+        expected_bg = _ideal_boundary_reference(orig, coc, bg_band)
+        bg_err = float(np.mean(np.abs(ref[bg_band] - expected_bg[bg_band])))
+        n_bg = int(np.count_nonzero(bg_band))
+        weighted_err_sum += bg_err * n_bg
+        total_pixels += n_bg
 
     if np.any(sharp_band):
         sharp_err = float(np.mean(np.abs(ref[sharp_band] - orig[sharp_band])))
@@ -205,17 +281,17 @@ def compute_boundary_bleeding_index(
         weighted_err_sum += sharp_err * n_sharp
         total_pixels += n_sharp
 
-    # Fallback when boundary exists purely between blurred FG and sharp BG
+    # Fallback when a blurred foreground legitimately covers the whole sharp boundary band:
+    # score the first ring of *unoccluded* sharp pixels just beyond the foreground's physical
+    # blur reach. Correct optics leave them untouched; renderers that over-spread foreground
+    # color or leave a hard disocclusion seam change them.
     if total_pixels == 0 and np.any(band_mask & fg_blur_mask):
-        fg_band = band_mask & fg_blur_mask
-        med_fg = float(np.median(np.abs(coc[fg_band])))
-        expected_fg, valid_fg = _side_isolated_blur(orig, fg_blur_mask, sigma=max(1.0, 0.5 * med_fg))
-        eval_fg = fg_band & valid_fg
-        if np.any(eval_fg):
-            fg_err = float(np.mean(np.abs(ref[eval_fg] - expected_fg[eval_fg])))
-            n_fg = int(np.count_nonzero(eval_fg))
-            weighted_err_sum += fg_err * n_fg
-            total_pixels += n_fg
+        ring = _sharp_ring_beyond_scatter(band_mask, coc, sharp_mask & (~fg_scatter))
+        if np.any(ring):
+            ring_err = float(np.mean(np.abs(ref[ring] - orig[ring])))
+            n_ring = int(np.count_nonzero(ring))
+            weighted_err_sum += ring_err * n_ring
+            total_pixels += n_ring
 
     nr_bleeding = weighted_err_sum / float(total_pixels) if total_pixels > 0 else 0.0
 
@@ -241,10 +317,14 @@ def compute_halo_gradient_error(
 ) -> float:
     """Measure spurious gradient halo / edge-ringing along in-focus object silhouettes.
 
-    Computes ``|nabla I_refocus - nabla I_orig|`` along the sharp side of detected depth
-    discontinuities (and combines with spurious gradient mismatch on the adjacent blurred
-    background band when present). Lower values indicate cleaner silhouettes without
-    halo ringing (ideal = ``0.0``).
+    Computes ``|nabla I_refocus - nabla I_ideal|`` inside the depth-edge band, where
+    ``I_ideal`` keeps sharp pixels at their original color and blurs the background side
+    with a background-only thin-lens disk (see ``_ideal_boundary_reference``). This flags
+    foreground glow smeared into the blurred background, background smeared over sharp
+    silhouettes, and ringing, while the *intended* blur of the neighbouring plane scores 0.
+    Pixels covered by blurred-foreground bokeh are excluded; if that covers the whole band,
+    the first unoccluded sharp ring beyond the foreground's blur reach is scored instead.
+    Lower values indicate cleaner silhouettes (ideal = ``0.0``).
     """
     orig = validate_rgb_image(original_rgb)
     ref = validate_rgb_image(refocused_rgb)
@@ -263,31 +343,30 @@ def compute_halo_gradient_error(
     if not np.any(edge_mask):
         return 0.0
 
-    gx_orig, gy_orig = _rgb_sobel_gradients(orig)
-    gx_ref, gy_ref = _rgb_sobel_gradients(ref)
+    sharp_mask = np.abs(coc) <= 0.5
+    bg_blur_mask = coc < -0.5
+    fg_scatter = compute_foreground_scatter_mask(coc, infocus_threshold=0.5)
+    # Score both sides of each unoccluded silhouette against an occlusion-correct reference
+    # (sharp side = original, blurred side = background-only thin-lens blur). Spurious
+    # gradients there are halos: foreground glow smeared into the background (naive blur),
+    # background smeared onto the silhouette (uniform blur), or ringing.
+    eval_mask = band_mask & (sharp_mask | bg_blur_mask) & (~fg_scatter)
+    ideal = _ideal_boundary_reference(orig, coc, eval_mask)
 
-    grad_diff = np.sqrt((gx_ref - gx_orig) ** 2 + (gy_ref - gy_orig) ** 2)
+    gx_ideal, gy_ideal = _rgb_sobel_gradients(ideal)
+    gx_ref, gy_ref = _rgb_sobel_gradients(ref)
+    grad_diff = np.sqrt((gx_ref - gx_ideal) ** 2 + (gy_ref - gy_ideal) ** 2)
     grad_diff_mean_ch = np.mean(grad_diff, axis=-1)
 
-    sharp_mask = np.abs(coc) <= 0.5
-    fg_blur_mask = coc > 0.5
-    if np.any(fg_blur_mask):
-        k = 2 * max(1, int(band_width)) + 1
-        dil_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-        near_blurred_fg = cv2.dilate(fg_blur_mask.astype(np.uint8), dil_kernel) > 0
-        unoccluded_sharp = sharp_mask & (~near_blurred_fg)
+    if np.any(eval_mask):
+        err = float(np.mean(grad_diff_mean_ch[eval_mask]))
+    elif np.any(fg_scatter):
+        # The whole boundary is legitimately covered by foreground bokeh: look for spurious
+        # gradients (hard disocclusion seams, ringing) on the first unoccluded sharp ring.
+        ring = _sharp_ring_beyond_scatter(band_mask, coc, sharp_mask & (~fg_scatter))
+        err = float(np.mean(grad_diff_mean_ch[ring])) if np.any(ring) else 0.0
     else:
-        unoccluded_sharp = sharp_mask
-
-    sharp_edge = edge_mask & unoccluded_sharp
-    sharp_band = band_mask & unoccluded_sharp
-
-    if np.any(sharp_edge):
-        err = float(np.mean(grad_diff_mean_ch[sharp_edge]))
-    elif np.any(sharp_band):
-        err = float(np.mean(grad_diff_mean_ch[sharp_band]))
-    else:
-        err = float(np.mean(grad_diff_mean_ch[edge_mask]))
+        err = 0.0
 
     return float(err) if np.isfinite(err) else 0.0
 
@@ -299,6 +378,9 @@ def compute_focus_quality(
     infocus_threshold: float = 0.5,
 ) -> tuple[float, float, float]:
     """Evaluate sharpness and fidelity inside the in-focus region (``|coc_map| <= 0.5``).
+
+    In-focus pixels covered by a blurred foreground's scatter disk are excluded (see
+    :func:`compute_foreground_scatter_mask`), so correct foreground bokeh is not penalized.
 
     Returns:
         Tuple ``(in_focus_sharpness_ratio, in_focus_psnr_db, in_focus_ssim)``:
@@ -318,6 +400,11 @@ def compute_focus_quality(
     mask = np.abs(coc) <= float(infocus_threshold)
     if not np.any(mask):
         return (0.0, 0.0, 0.0)
+    # Exclude in-focus pixels that a blurred foreground legitimately covers; fall back to the
+    # plain in-focus mask only when the foreground blur occludes the entire focal plane.
+    unoccluded = mask & ~compute_foreground_scatter_mask(coc, infocus_threshold=infocus_threshold)
+    if np.any(unoccluded):
+        mask = unoccluded
 
     # 1. Tenengrad sharpness ratio
     ten_orig = _tenengrad_energy(_rgb_to_luma(orig))
@@ -539,6 +626,7 @@ def evaluate_refocus(
 
 
 __all__ = [
+    "compute_foreground_scatter_mask",
     "compute_boundary_bleeding_index",
     "compute_halo_gradient_error",
     "compute_focus_quality",

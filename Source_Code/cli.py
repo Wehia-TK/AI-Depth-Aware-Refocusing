@@ -289,10 +289,32 @@ def _run_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Reject invalid inputs up front with a clean argparse error (exit code 2)."""
+    if not args.input.is_file():
+        parser.error(f"--input file not found: {args.input}")
+    if args.max_side is not None and args.max_side < 1:
+        parser.error(f"--max-side must be >= 1, got {args.max_side}")
+    if args.focus_point is not None and min(args.focus_point) < 0:
+        parser.error(f"--focus-point coordinates must be >= 0, got {tuple(args.focus_point)}")
+    method = args.method if args.command == "refocus" else args.methods[0]
+    try:
+        _build_params(args, method=method)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.subject_lock and args.focus_point is None:
+        print(
+            "[warning] --subject-lock needs --focus-point X Y to know which subject to lock; "
+            "falling back to plain depth-plane focus.",
+            file=sys.stderr,
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point returning an integer exit code."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    _validate_args(parser, args)
     if args.command == "refocus":
         return _run_refocus(args)
     if args.command == "compare":

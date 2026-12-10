@@ -9,8 +9,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 # Ensure Source_Code/ is importable when launched as `python Source_Code/run_app.py`
 _SOURCE_DIR = Path(__file__).resolve().parent
