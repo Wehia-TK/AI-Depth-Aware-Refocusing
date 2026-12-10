@@ -1,5 +1,8 @@
 # AI-Assisted Depth-Aware Image Refocusing (Topic 07 — v2.0.0)
 
+**Student:** Yehia Tarek Khedr  
+**Student ID:** 22001797  
+
 **Course:** Multimedia & Virtual Reality — 12th Mini Project (Academic Year 2026–2027)  
 **Instructor:** Prof. Omar Fahmy  
 **Track:** Track B — Perception-Aware Rendering  
@@ -34,7 +37,7 @@ An end-to-end, CPU-reproducible computational photography system for **post-capt
 │   ├── evaluation/                  # Quantitative metrics, benchmark runner & plotting utilities
 │   ├── app/                         # ApertureLab interactive FastAPI + HTML5 Canvas web studio
 │   ├── tools/                       # Dataset generators, experiment runner, demo recorder & packager
-│   ├── tests/                       # Isolated offline pytest suites (10 test modules, 147 passing tests)
+│   ├── tests/                       # Isolated offline pytest suites (11 test modules, 168 passing tests)
 │   ├── cli.py                       # Command-line single-image refocus & multi-method comparator
 │   ├── run_app.py                   # Interactive web studio launcher
 │   ├── pyproject.toml               # pytest & ruff configuration
@@ -165,7 +168,7 @@ Open `http://127.0.0.1:8000` in any modern browser to upload an image (or select
 .\.venv\Scripts\python.exe Source_Code/tools/run_experiments.py
 ```
 
-This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 9 300-DPI figures in `Results/figures/`, and `Results/experiment_manifest.json` (~121 s on CPU with cached depth weights).
+This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 9 300-DPI figures in `Results/figures/`, and `Results/experiment_manifest.json` (~150 s on CPU with cached depth weights).
 
 ### 3.5 Regenerate the 112-Second Demonstration Video (`Demo.mp4`)
 
@@ -188,7 +191,7 @@ This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 9 300-
 ### 3.7 Run the Automated Test Suite (`pytest`)
 
 ```powershell
-# Run the full offline unit & integration test suite (147 passed, 1 network test skipped)
+# Run the full offline unit & integration test suite (168 passed, 1 network test skipped)
 .\.venv\Scripts\python.exe -m pytest Source_Code/tests -q
 ```
 
@@ -197,11 +200,11 @@ This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 9 300-
 ```powershell
 # Dry-run compliance check (verifies all 6 top-level deliverables without writing a zip)
 .\.venv\Scripts\python.exe Source_Code/tools/package_submission.py `
-    --student-id <YOUR_STUDENT_ID> --project-title AI_Depth_Refocusing --dry-run
+    --student-id 22001797 --project-title AI_Depth_Refocusing --dry-run
 
-# Assemble and CRC-validate dist/<YOUR_STUDENT_ID>_AI_Depth_Refocusing.zip
+# Assemble and CRC-validate dist/22001797_AI_Depth_Refocusing.zip
 .\.venv\Scripts\python.exe Source_Code/tools/package_submission.py `
-    --student-id <YOUR_STUDENT_ID> --project-title AI_Depth_Refocusing --output-dir dist
+    --student-id 22001797 --project-title AI_Depth_Refocusing --output-dir dist
 ```
 
 ---
@@ -227,12 +230,12 @@ This regenerates every CSV/Markdown/LaTeX table in `Results/tables/`, all 9 300-
 In accordance with the course academic integrity guidelines (Section 07):
 
 - **Pretrained Neural Components:** Monocular disparity estimation uses pretrained **Depth Anything V2** (`Base` and `Small`, Apache-2.0), and optional AI Subject Focus Lock uses frozen pretrained TorchVision **Mask R-CNN** (BSD-3-Clause) and **SlimSAM** (`Zigeng/SlimSAM-uniform-50`, Apache-2.0); no neural network weights were trained from scratch.
-- **AI-Assisted Development Disclosure:** AI coding assistants were used to accelerate boilerplate scaffolding, test-case drafting, documentation formatting, and workflow structuring. All algorithmic design choices, optical equations, implementation logic, visual audits, test verification, and experimental validation were reviewed, executed, and verified directly in this repository on local CPU hardware.
+- **AI-Assisted Development Disclosure:** AI coding assistants, including Anthropic's **Claude Code**, were used throughout development to generate and refactor source code, draft unit tests, structure the ticket-based workflow, and format documentation and the report. A final AI-assisted review pass (Claude Code) fixed defects in the web server (request concurrency, upload handling), the frontend (stale-response races), image I/O, the CLI, and Subject Lock near-miss clicks; revised the no-reference evaluation metrics so that analytical ground-truth DoF scores ideally (see `Results/README.md`); added the regression tests in `Source_Code/tests/test_review_regressions.py`; and updated the report and README to the regenerated results. The author directed the system design and the choice of methods, reviewed and verified all AI-generated code, ran every experiment on local CPU hardware, and is responsible for all submitted work and reported results.
 - **Individual Technical Contributions:** Beyond invoking pretrained perception models, the core technical work implemented in `Source_Code/` comprises:
   1. **Disparity-Linear Signed Thin-Lens CoC Engine** (`Source_Code/refocus/optics/coc.py`): computes signed foreground/background blur radii directly in normalized disparity space with an explicit focal-plane dead-zone and $f$-stop mapping.
-  2. **Fast $O(N)$ RGB-Guided Depth-Edge Refiner** (`Source_Code/refocus/optics/refinement.py`): implements an analytical $3\times 3$ covariance RGB-guided filter (He et al.) with batched multi-channel box filters and Fast Guided Filter coefficient subsampling (`+8.9%` in-focus sharpness ratio and `−3.1%` boundary bleeding on real scenes with `v2-base`).
+  2. **Fast $O(N)$ RGB-Guided Depth-Edge Refiner** (`Source_Code/refocus/optics/refinement.py`): implements an analytical $3\times 3$ covariance RGB-guided filter (He et al.) with batched multi-channel box filters and Fast Guided Filter coefficient subsampling (`+5.0%` in-focus sharpness ratio and `+0.8%` in-focus SSIM on real scenes with `v2-base`, at a small `+12%` boundary-bleeding cost reported in the ablation).
   3. **Hybrid AI Subject-Aware Focus Lock with Depth-Gated Hole Punch** (`Source_Code/refocus/optics/subject.py`): combines Mask R-CNN proposals, SlimSAM pixel-crisp prompt refinement (with open-vocabulary fallback), full-resolution RGB silhouette matting, held-accessory merging, and a depth-gated enclosed-gap hole punch that keeps angled 3D subjects tack-sharp (`99.7%` sharpness / `+36.66 dB` on `motorcycle`; `97.2%` / `+28.88 dB` on `coffee cup`) while still blurring background visible through handlebars, forks, and spokes (`96.0%` background blur reduction).
-  4. **Boundary-Preserving Occlusion-Aware Bokeh Renderers** (`Source_Code/refocus/renderers/occlusion_bokeh.py`, `kernels.py`): implements a unified tent-stratified back-to-front layered compositor with additive foreground coverage, smooth disocclusion extrapolation, cliff-crossing anti-speckle guard, and Gaussian/Disk/Hexagon PSFs + specular highlight boost (`43.08 dB / 0.9894 SSIM`, `+8.27 dB` over Naive Depth Blur), alongside a half-resolution pre-filtered 36-sample Vogel-spiral `GatherBokehRenderer` (`151.9 ms` average render time, `2.4×` faster than layered compositing).
+  4. **Boundary-Preserving Occlusion-Aware Bokeh Renderers** (`Source_Code/refocus/renderers/occlusion_bokeh.py`, `kernels.py`): implements a unified tent-stratified back-to-front layered compositor with additive foreground coverage, smooth disocclusion extrapolation, cliff-crossing anti-speckle guard, and Gaussian/Disk/Hexagon PSFs + specular highlight boost (`43.08 dB / 0.9894 SSIM`, `+8.27 dB` over Naive Depth Blur), alongside a half-resolution pre-filtered 36-sample Vogel-spiral `GatherBokehRenderer` (`139.1 ms` average render time, `2.4×` faster than layered compositing).
   5. **Deterministic Benchmark, Evaluation Harness & Interactive Studio** (`Source_Code/tools/`, `Source_Code/evaluation/`, `Source_Code/app/`): provides analytical synthetic GT DoF references, boundary-bleeding & halo-gradient metrics, live Depth Model switching (`v2-base` / `v2-small`), split-screen comparison, `Subject Mask` inspection, and 3× boundary loupe.
 - **Data Authenticity:** Every quantitative result in `Results/tables/` and `Results/figures/` was authentically generated on CPU by executing `Source_Code/tools/run_experiments.py` (logged with commit hash, environment versions, and timestamps in `Results/experiment_manifest.json`).
 
@@ -240,5 +243,5 @@ In accordance with the course academic integrity guidelines (Section 07):
 
 1. **Relative Disparity vs. Metric Depth:** Depth Anything V2 predicts affine-invariant relative disparity normalized to `[0, 1]` rather than calibrated metric meters; therefore, simulated `f`-stop values map monotonically to relative aperture scale rather than calibrated physical lens focal lengths.
 2. **Single-Layer Depth & Semi-Transparent Occluders:** Monocular depth maps assign a single depth value per pixel and cannot represent multi-layered transparency (e.g., glass windows, reflections, or sub-pixel hair/whiskers over distant backgrounds), which can produce mild matting softness on semi-transparent boundaries.
-3. **CPU Latency at High Resolutions:** Cold `v2-base` inference runs in `1.11–2.76 s` (`v2-small`: `0.38–1.07 s`), cached depth lookups run in `28.3–131.9 ms`, and interactive rendering runs in `81.9–375.7 ms` (`gather_bokeh`) or `223.6–885.3 ms` (`occlusion_layered`) across `480×320` to `960×640`; multi-megapixel uploads are automatically clamped via `--max-side` in the studio.
+3. **CPU Latency at High Resolutions:** Cold `v2-base` inference runs in `1.09–2.70 s` (`v2-small`: `0.37–1.09 s`), cached depth lookups run in `27.5–122.2 ms`, and interactive rendering runs in `79.2–316.4 ms` (`gather_bokeh`) or `210.3–838.2 ms` (`occlusion_layered`) across `480×320` to `960×640`; multi-megapixel uploads are automatically clamped via `--max-side` in the studio.
 4. **Disocclusion Hallucination & Simplified Thin-Lens Optics:** Normalized Gaussian disocclusion fill smoothly extrapolates occluded backgrounds behind blurred foreground edges without hallucinating unseen textures, and the thin-lens PSF model does not simulate longitudinal chromatic aberration or cat's-eye mechanical vignetting.

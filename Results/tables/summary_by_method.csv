@@ -1,5 +1,5 @@
 method,display_name,use_guided_refinement,count,boundary_bleeding_index,boundary_bleeding_std,halo_gradient_error,halo_gradient_std,in_focus_sharpness_ratio,in_focus_psnr_db,in_focus_ssim,blur_depth_correlation,full_ref_psnr_db,full_ref_ssim,render_ms,depth_ms
-uniform,Uniform Blur,True,16,0.049576,0.045483,0.177033,0.134114,0.102634,22.7012,0.605333,-0.007919,24.8472,0.767507,8.169,0.911
-naive_depth,Naive Depth Blur,True,16,0.021081,0.017015,0.055300,0.064645,0.876332,65.7640,0.983164,0.680031,34.8096,0.959130,100.227,0.911
-occlusion_layered,Occlusion-Aware Layered (Ours),True,16,0.025093,0.020981,0.057113,0.050654,0.865958,45.3516,0.966755,0.630825,43.0795,0.989359,366.453,0.911
-gather_bokeh,Gather Bokeh (Fast),True,16,0.020710,0.014851,0.064123,0.065503,0.863745,46.7390,0.979327,0.643183,38.6858,0.981965,151.898,0.911
+uniform,Uniform Blur,True,16,0.052461,0.045185,0.051266,0.044732,0.114880,23.2184,0.620996,-0.007919,24.8472,0.767507,7.815,5.699
+naive_depth,Naive Depth Blur,True,16,0.015807,0.016325,0.012275,0.014433,0.933910,68.0632,0.989323,0.680031,34.8096,0.959130,93.645,5.699
+occlusion_layered,Occlusion-Aware Layered (Ours),True,16,0.011593,0.010069,0.011745,0.012474,0.941016,59.9419,0.983953,0.630825,43.0795,0.989359,338.174,5.699
+gather_bokeh,Gather Bokeh (Fast),True,16,0.014426,0.011932,0.015051,0.017060,0.932637,63.9526,0.988480,0.643183,38.6858,0.981965,139.096,5.699

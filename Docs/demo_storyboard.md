@@ -46,7 +46,7 @@ Use these concise talking points during the live presentation and instructor Q&A
 
 1. **Why monocular depth alone is not enough for realistic refocusing (`0:00–0:12`, `1:14–1:24`):**
    - Foundation monocular depth models (Depth Anything V2 Base / Small) output relative disparity maps whose patch boundaries slightly lag behind fine RGB edges (fur, whiskers, handlebars).
-   - Applying an edge-preserving **RGB-Guided Filter** (He et al., `radius=5, eps=2e-3`) transfers high-frequency RGB boundaries onto the disparity map in milliseconds on CPU, boosting real-scene in-focus sharpness by **+8.9%** (`0.762 → 0.830`).
+   - Applying an edge-preserving **RGB-Guided Filter** (He et al., `radius=5, eps=2e-3`) transfers high-frequency RGB boundaries onto the disparity map in milliseconds on CPU, boosting real-scene in-focus sharpness by **+5.0%** (`0.871 → 0.915`).
 
 2. **How the thin-lens Circle of Confusion (CoC) model works (`0:12–0:46`):**
    - We compute a **signed CoC radius** per pixel: $c(x) = \operatorname{clip}\!\big(\frac{\alpha\, r_{\max}}{1-\tau}\,\operatorname{sign}(d(x)-d_f)\max(0, |d(x)-d_f|-\tau),\; -r_{\max},\; +r_{\max}\big)$.
@@ -61,5 +61,5 @@ Use these concise talking points during the live presentation and instructor Q&A
    - Our hybrid **Mask R-CNN + SlimSAM** segmenter locks the entire clicked subject (`99.7%` sharpness / `60.91 dB` PSNR on the motorcycle, `+36.66 dB` over pure depth plane) while full-resolution RGB-guided matting and a **depth-gated hole punch** cut out enclosed background gaps (between handlebars, forks, and spokes) so they blur naturally (`96.0%` background blur reduction).
 
 5. **Interactive CPU Performance & Reproducibility (`1:36–1:52`):**
-   - Depth estimation runs **once per image** and is cached on disk (`28.3–131.9 ms` cached lookup vs. `1.11–2.76 s` cold `v2-base` or `0.38–1.07 s` cold `v2-small`); half-resolution pre-filtered **Gather Bokeh** renders in `81.9–375.7 ms` and **Occlusion-Aware Layered** in `223.6–885.3 ms` on CPU.
+   - Depth estimation runs **once per image** and is cached on disk (`27.5–122.2 ms` cached lookup vs. `1.09–2.70 s` cold `v2-base` or `0.37–1.09 s` cold `v2-small`); half-resolution pre-filtered **Gather Bokeh** renders in `79.2–316.4 ms` and **Occlusion-Aware Layered** in `210.3–838.2 ms` on CPU.
    - The full system is self-contained and reproducible via `Source_Code/run_app.py` (ApertureLab Web Studio), `Source_Code/tools/run_experiments.py` (5-experiment evaluation suite), and `Source_Code/tools/record_demo.py` (`Demo.mp4`).
