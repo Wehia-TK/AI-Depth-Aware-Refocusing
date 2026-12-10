@@ -395,6 +395,15 @@ def verify_zip_archive(zip_path: Path) -> list[CheckResult]:
     return checks
 
 
+def archive_readme_text(readme_text: str) -> str:
+    """Adapt repository-relative README links to the flat Section 08 archive layout.
+
+    In the repository the report lives at ``Paper/Paper.pdf``; in the archive it is copied
+    to the root as ``Paper.pdf``, so links to it must be rewritten to stay valid.
+    """
+    return readme_text.replace("](Paper/Paper.pdf)", "](Paper.pdf)")
+
+
 def write_zip_archive(zip_path: Path, entries: list[tuple[Path, str]]) -> None:
     """Write staged `(source_path, arcname)` pairs into a compressed ZIP archive."""
     zip_path.parent.mkdir(parents=True, exist_ok=True)
@@ -405,7 +414,11 @@ def write_zip_archive(zip_path: Path, entries: list[tuple[Path, str]]) -> None:
         compresslevel=6,
     ) as zf:
         for src_path, arcname in entries:
-            zf.write(src_path, arcname=arcname)
+            if arcname == "README.md":
+                text = src_path.read_text(encoding="utf-8")
+                zf.writestr(arcname, archive_readme_text(text).encode("utf-8"))
+            else:
+                zf.write(src_path, arcname=arcname)
 
 
 def print_report(

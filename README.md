@@ -47,6 +47,8 @@ An end-to-end, CPU-reproducible computational photography system for **post-capt
 └── README.md                        # This reproducibility guide
 ```
 
+> **Submission archive layout:** `22001797_AI_Depth_Refocusing.zip` contains exactly the six Section 08 deliverables (`Paper.pdf`, `Source_Code/`, `README.md`, `Assets/`, `Results/`, `Demo.mp4`). In the archive, the report sits at the root as `Paper.pdf`; the report sources (`Paper/main.tex`, `Paper/ieee_paper.html`, `Paper/references.bib`, `Paper/build_pdf.py`), `Docs/`, and `Tickets/` are kept in the Git repository only, so the Section 3.6 rebuild command applies to the repository checkout.
+
 ---
 
 ## 2. Prerequisites & Verified Environment
