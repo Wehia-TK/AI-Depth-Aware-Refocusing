@@ -589,7 +589,8 @@ class GatherBokehRenderer:
             params=params,
             metadata={
                 "passthrough": False,
-                "num_samples": self.num_samples,
+                "num_samples": int(eff_samples),
+                "half_resolution": bool(use_half_res),
                 "bokeh_shape": params.bokeh_shape,
             },
         )

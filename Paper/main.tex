@@ -25,16 +25,17 @@
 \author{
   \IEEEauthorblockN{Yehia Tarek Khedr\IEEEauthorrefmark{1}}
   \IEEEauthorblockA{
-    \IEEEauthorrefmark{1}Student ID: [Student ID] \quad|\quad Multimedia \& Virtual Reality --- 12th Mini Project (Track B: Perception-Aware Rendering)\\
-    Department of Computer Engineering, [University / Faculty Name]\\
-    Instructor: Prof.\ Omar Fahmy \quad|\quad Academic Year 2026--2027
+    \IEEEauthorrefmark{1}Student ID: 22001797 \quad|\quad Multimedia \& Virtual Reality --- 12th Mini Project (Track B: Perception-Aware Rendering)\\
+    Department of Computer Engineering, Arab Academy for Science, Technology \& Maritime Transport (AASTMT)\\
+    Instructor: Prof.\ Omar Fahmy \quad|\quad Academic Year 2026--2027\\
+    Code: \url{https://github.com/YehiaTarekKhedr/AI-Depth-Aware-Refocusing}
   }
 }
 
 \maketitle
 
 \begin{abstract}
-Post-capture computational refocusing enables photographers to adjust focal distance and shallow depth-of-field (DoF) aesthetics from a single all-in-focus RGB photograph. However, combining monocular depth networks with naive spatially varying blur introduces three critical perceptual failures: depth-edge misalignment, foreground-to-background color bleeding halos, and thin focal planes slicing through angled 3D subjects. We present an end-to-end, CPU-reproducible refocusing system coupling \textit{Depth Anything V2} (\textit{Base} and \textit{Small}) with four custom perception-aware modules: (1) a fast $O(N)$ RGB-guided depth-edge refiner, (2) a hybrid \textit{Mask R-CNN + SlimSAM} Subject Focus Lock with full-resolution RGB silhouette matting and a depth-gated hole punch that blurs enclosed background gaps, (3) a disparity-linear signed thin-lens Circle of Confusion (CoC) engine, and (4) two boundary-preserving bokeh renderers---a unified tent-stratified occlusion-aware layered compositor with additive foreground coverage and cliff-crossing anti-speckle guarding, alongside a half-resolution pre-filtered Vogel-spiral gather shader. Across an 8-scene benchmark (3 analytical synthetic GT scenes and 5 real photographs), our layered renderer achieves \textbf{43.08~dB PSNR / 0.9894 SSIM} against analytical ground-truth DoF (\textbf{+8.27~dB} over naive depth blur and \textbf{+18.23~dB} over uniform blur) while reducing synthetic halo gradient error by \textbf{39.3\%}. Hybrid AI Subject Lock raises angled-subject sharpness from \textbf{34.9\% $\rightarrow$ 99.7\%} (+36.66~dB) on a workshop motorcycle while maintaining \textbf{96.0\%} background blur. Cached depth lookups run in \textbf{28.3--131.9~ms} on CPU (20$\times$--39$\times$ faster than cold \textit{Base} inference), powering an interactive click-to-focus web studio.
+Post-capture computational refocusing enables photographers to adjust focal distance and shallow depth-of-field (DoF) aesthetics from a single all-in-focus RGB photograph. However, combining monocular depth networks with naive spatially varying blur introduces three critical perceptual failures: depth-edge misalignment, foreground-to-background color bleeding halos, and thin focal planes slicing through angled 3D subjects. We present an end-to-end, CPU-reproducible refocusing system coupling \textit{Depth Anything V2} (\textit{Base} and \textit{Small}) with four custom perception-aware modules: (1) a fast $O(N)$ RGB-guided depth-edge refiner, (2) a hybrid \textit{Mask R-CNN + SlimSAM} Subject Focus Lock with full-resolution RGB silhouette matting and a depth-gated hole punch that blurs enclosed background gaps, (3) a disparity-linear signed thin-lens Circle of Confusion (CoC) engine, and (4) two boundary-preserving bokeh renderers---a unified tent-stratified occlusion-aware layered compositor with additive foreground coverage and cliff-crossing anti-speckle guarding, alongside a half-resolution pre-filtered Vogel-spiral gather shader. Across an 8-scene benchmark (3 analytical synthetic GT scenes and 5 real photographs), our layered renderer achieves \textbf{43.08~dB PSNR / 0.9894 SSIM} against analytical ground-truth DoF (\textbf{+8.27~dB} over naive depth blur and \textbf{+18.23~dB} over uniform blur) while reducing synthetic halo gradient error by \textbf{46.8\%} and boundary bleeding by \textbf{64.5\%} vs.\ naive depth blur. Hybrid AI Subject Lock raises angled-subject sharpness from \textbf{34.9\% $\rightarrow$ 99.7\%} (+36.66~dB) on a workshop motorcycle while maintaining \textbf{96.0\%} background blur. Cached depth lookups run in \textbf{27.5--122.2~ms} on CPU (22$\times$--39$\times$ faster than cold \textit{Base} inference), powering an interactive click-to-focus web studio.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -146,10 +147,10 @@ All five experiments executed deterministically (seed 42) on a CPU-only Windows 
 \toprule
 Method & Bleeding $\downarrow$ & Halo Grad.\ $\downarrow$ & Sharp.\ ($\approx 1$) & Focus PSNR $\uparrow$ & Focus SSIM $\uparrow$ & Blur--Depth $\rho$ $\uparrow$ & GT DoF PSNR $\uparrow$ & GT DoF SSIM $\uparrow$ & Render (ms) \\
 \midrule
-Uniform Blur & 0.0496 & 0.1770 & 0.103 & 22.70 & 0.6053 & -0.008 & 24.85 & 0.7675 & 8.2 \\
-Naive Depth Blur & 0.0211 & \textbf{0.0553} & \textbf{0.876} & \textbf{65.76} & \textbf{0.9832} & \textbf{0.680} & 34.81 & 0.9591 & 100.2 \\
-Occlusion-Aware Layered (Ours) & 0.0251 & 0.0571 & 0.866 & 45.35 & 0.9668 & 0.631 & \textbf{43.08} & \textbf{0.9894} & 366.5 \\
-Gather Bokeh (Fast) & \textbf{0.0207} & 0.0641 & 0.864 & 46.74 & 0.9793 & 0.643 & 38.69 & 0.9820 & \textbf{151.9} \\
+Uniform Blur & 0.0525 & 0.0513 & 0.115 & 23.22 & 0.6210 & -0.008 & 24.85 & 0.7675 & 7.8 \\
+Naive Depth Blur & 0.0158 & 0.0123 & 0.934 & \textbf{68.06} & \textbf{0.9893} & \textbf{0.680} & 34.81 & 0.9591 & 93.6 \\
+Occlusion-Aware Layered (Ours) & \textbf{0.0116} & \textbf{0.0117} & \textbf{0.941} & 59.94 & 0.9840 & 0.631 & \textbf{43.08} & \textbf{0.9894} & 338.2 \\
+Gather Bokeh (Fast) & 0.0144 & 0.0151 & 0.933 & 63.95 & 0.9885 & 0.643 & 38.69 & 0.9820 & \textbf{139.1} \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -164,9 +165,9 @@ Gather Bokeh (Fast) & \textbf{0.0207} & 0.0641 & 0.864 & 46.74 & 0.9793 & 0.643 
 \subsection{Quantitative Comparison Across Renderers}
 Table~\ref{tab:quantitative_eval} and Fig.~\ref{fig:crops} present Experiment~1:
 \begin{enumerate}
-  \item \textbf{Ground-Truth Optical Fidelity:} Against analytical GT DoF, \textit{Occlusion-Aware Layered (Ours)} reaches \textbf{43.08~dB PSNR / 0.9894 SSIM}, outperforming Naive Depth Blur (\textbf{34.81~dB}, \textbf{+8.27~dB}) and Uniform Blur (\textbf{24.85~dB}, \textbf{+18.23~dB}). Half-resolution \textit{Gather Bokeh (Fast)} achieves \textbf{38.69~dB / 0.9820 SSIM} in \textbf{151.9~ms} (\textbf{2.4$\times$ faster} than layered compositing) with the lowest overall boundary bleeding (\textbf{0.0207}).
-  \item \textbf{Synthetic Halo Suppression:} On sharp synthetic depth cliffs, \textit{Occlusion-Aware Layered} reduces Halo Gradient Error by \textbf{39.3\%} vs.\ Naive Depth Blur (\textbf{0.0418} vs.\ 0.0689) and \textbf{77.4\%} vs.\ Uniform Blur (0.1849), while achieving the highest in-focus sharpness ratio (\textbf{0.926}).
-  \item \textbf{Interpreting Raw In-Focus PSNR:} Naive depth blur copies pixels verbatim wherever $c=0$ without foreground translucent feathering, inflating raw in-focus PSNR (65.76~dB) despite severe boundary color bleeding (Fig.~\ref{fig:crops}).
+  \item \textbf{Ground-Truth Optical Fidelity:} Against analytical GT DoF, \textit{Occlusion-Aware Layered (Ours)} reaches \textbf{43.08~dB PSNR / 0.9894 SSIM}, outperforming Naive Depth Blur (\textbf{34.81~dB}, \textbf{+8.27~dB}) and Uniform Blur (\textbf{24.85~dB}, \textbf{+18.23~dB}). Half-resolution \textit{Gather Bokeh (Fast)} achieves \textbf{38.69~dB / 0.9820 SSIM} in \textbf{139.1~ms} (\textbf{2.4$\times$ faster} than layered compositing). Our layered renderer also has the lowest overall boundary bleeding (\textbf{0.0116}) and halo error (\textbf{0.0117}).
+  \item \textbf{Synthetic Boundary Fidelity:} On exact-depth synthetic cliffs, \textit{Occlusion-Aware Layered} cuts Halo Gradient Error by \textbf{46.8\%} vs.\ Naive Depth Blur (\textbf{0.0083} vs.\ 0.0156) and \textbf{89.2\%} vs.\ Uniform Blur (0.0769), and Boundary Bleeding by \textbf{64.5\%} (\textbf{0.0107} vs.\ 0.0301), with the highest in-focus sharpness ratio (\textbf{0.984}).
+  \item \textbf{Occlusion-Aware Metrics:} No-reference metrics exclude pixels inside a blurred foreground's physical scatter disk ($\lVert p-q\rVert \le c(q)$) and score halos against a background-only thin-lens reference, so analytical GT DoF scores ideally (zero far-focus bleeding). On real photos, scored against the same \emph{estimated} depth, naive blur shows lower bleeding (0.0072 vs.\ 0.0121), so GT-referenced synthetic results remain the decisive accuracy test.
 \end{enumerate}
 
 \begin{figure*}[t]
@@ -188,13 +189,13 @@ Experiment~5 (Fig.~\ref{fig:subject_lock}, Table~\ref{tab:subject_lock}) quantif
 \toprule
 Scene (Locked) & Sharp.\ Pure & Sharp.\ Lock & PSNR Gain & BG Blur & Seg (ms) \\
 \midrule
-Motorcycle & 0.349 & \textbf{0.997} & \textbf{+36.66~dB} & 96.0\% & 3434 \\
-Coffee Cup & 0.262 & \textbf{0.972} & \textbf{+28.88~dB} & 95.9\% & 2669 \\
+Motorcycle & 0.349 & \textbf{0.997} & \textbf{+36.66~dB} & 96.0\% & 3203 \\
+Coffee Cup & 0.262 & \textbf{0.972} & \textbf{+28.88~dB} & 95.9\% & 2709 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-In Experiment~2 (Table~\ref{tab:ablation}, Fig.~\ref{fig:ablation}), ablating RGB-guided refinement ($r=5, \epsilon=2\times 10^{-3}$) across all 5 real photos with \texttt{v2-base} boosts \texttt{occlusion\_layered} In-Focus Sharpness Ratio by \textbf{+8.9\%} (0.762 $\rightarrow$ \textbf{0.830}), raises In-Focus SSIM (0.9478 $\rightarrow$ \textbf{0.9582}), and lowers Boundary Bleeding by \textbf{3.1\%} (0.0254 $\rightarrow$ \textbf{0.0246}). Per-scene Halo Gradient Error drops sharply on \texttt{coffee} (--45.4\%), \texttt{chelsea} far (--62.2\%), and \texttt{motorcycle} (--13.8\% near / --75.7\% far); an isolated increase on \texttt{astronaut} occurs because edge snapping moves high-contrast spacesuit collar pixels into the evaluated discontinuity band.
+In Experiment~2 (Table~\ref{tab:ablation}, Fig.~\ref{fig:ablation}), ablating RGB-guided refinement ($r=5, \epsilon=2\times 10^{-3}$) across all 5 real photos with \texttt{v2-base} boosts \texttt{occlusion\_layered} In-Focus Sharpness Ratio by \textbf{+5.0\%} (0.871 $\rightarrow$ \textbf{0.915}) and In-Focus SSIM (0.9677 $\rightarrow$ \textbf{0.9755}), at the cost of slightly higher Boundary Bleeding (0.0108 $\rightarrow$ 0.0121) and Halo error (0.0130 $\rightarrow$ 0.0138): snapping depth edges onto RGB edges moves textured silhouette pixels into the evaluated discontinuity band, a trade-off we report rather than tune away.
 
 \begin{table}[t]
 \centering
@@ -205,11 +206,11 @@ In Experiment~2 (Table~\ref{tab:ablation}, Fig.~\ref{fig:ablation}), ablating RG
 \toprule
 Method / Depth & Bleeding $\downarrow$ & Halo $\downarrow$ & Sharp.\ $\uparrow$ & SSIM $\uparrow$ & Render (ms) \\
 \midrule
-Naive (Raw) & 0.0154 & 0.0473 & 0.840 & 0.9708 & 98.4 \\
-Naive (Guided) & 0.0149 & 0.0472 & 0.854 & 0.9789 & 96.7 \\
+Naive (Raw) & 0.0070 & 0.0103 & 0.909 & 0.9798 & 86.7 \\
+Naive (Guided) & 0.0072 & 0.0103 & 0.924 & 0.9858 & 87.5 \\
 \midrule
-Layered (Raw) & 0.0254 & 0.0592 & 0.762 & 0.9478 & 416.4 \\
-Layered (Guided) & \textbf{0.0246} & 0.0663 & \textbf{0.830} & \textbf{0.9582} & 439.6 \\
+Layered (Raw) & \textbf{0.0108} & \textbf{0.0130} & 0.871 & 0.9677 & 380.6 \\
+Layered (Guided) & 0.0121 & 0.0138 & \textbf{0.915} & \textbf{0.9755} & 368.0 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -217,7 +218,7 @@ Layered (Guided) & \textbf{0.0246} & 0.0663 & \textbf{0.830} & \textbf{0.9582} &
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{../Results/figures/fig_ablation_guided.png}
-\caption{Experiment~2: RGB-guided depth refinement ablation ($r=5, \epsilon=2\times 10^{-3}$) on 5 real photographs (\texttt{v2-base}), showing higher in-focus sharpness (+8.9\%) and lower boundary bleeding (--3.1\%).}
+\caption{Experiment~2: RGB-guided depth refinement ablation ($r=5, \epsilon=2\times 10^{-3}$) on 5 real photographs (\texttt{v2-base}), showing higher in-focus sharpness (+5.0\%) and SSIM at a small boundary-bleeding cost (+12\%).}
 \label{fig:ablation}
 \end{figure}
 
@@ -229,7 +230,7 @@ Layered (Guided) & \textbf{0.0246} & 0.0663 & \textbf{0.830} & \textbf{0.9582} &
 \end{figure*}
 
 \subsection{CPU Runtime Scaling and Interactive Latency}
-Fig.~\ref{fig:runtime} profiles median-of-3 CPU latency across $480\times 320$, $720\times 480$, and $960\times 640$. Steady-state cold inference for \texttt{Depth-Anything-V2-Base} runs in \textbf{1113 / 2761 / 2665~ms}, while \texttt{Small} (Fast mode) runs \textbf{2.5$\times$--2.9$\times$ faster} (\textbf{380 / 1073 / 1064~ms}). Once cached, depth lookup plus guided filtering executes in \textbf{28.3--131.9~ms} (\textbf{20$\times$--39$\times$ speedup}). Interactive rendering scales linearly: half-res \texttt{gather\_bokeh} executes in \textbf{81.9 / 186.9 / 375.7~ms} and \texttt{occlusion\_layered} in \textbf{223.6 / 523.0 / 885.3~ms}, enabling smooth GPU-free editing in our \textit{ApertureLab} web studio.
+Fig.~\ref{fig:runtime} profiles median-of-3 CPU latency across $480\times 320$, $720\times 480$, and $960\times 640$. Steady-state cold inference for \texttt{Depth-Anything-V2-Base} runs in \textbf{1086 / 2663 / 2699~ms}, while \texttt{Small} (Fast mode) runs \textbf{2.4$\times$--2.9$\times$ faster} (\textbf{370 / 1086 / 1061~ms}). Once cached, depth lookup plus guided filtering executes in \textbf{27.5--122.2~ms} (\textbf{22$\times$--39$\times$ speedup}). Interactive rendering scales linearly: half-res \texttt{gather\_bokeh} executes in \textbf{79.2 / 190.7 / 316.4~ms} and \texttt{occlusion\_layered} in \textbf{210.3 / 509.2 / 838.2~ms}, enabling smooth GPU-free editing in our \textit{ApertureLab} web studio.
 
 \begin{figure}[t]
 \centering
@@ -243,7 +244,7 @@ Fig.~\ref{fig:runtime} profiles median-of-3 CPU latency across $480\times 320$, 
 
 \textbf{Limitations.} Four honest limitations remain: (1) transparent/reflective surfaces (glass, mirrors) violate single-layer monocular depth assumptions; (2) sub-pixel hair/whiskers require fractional matting beyond binary depth steps; (3) relative disparity is affine-invariant rather than metric meters; and (4) Gaussian disocclusion fill smoothly extrapolates occluded backgrounds but cannot hallucinate unseen textures.
 
-\textbf{Pretrained Models and AI Disclosure.} This project uses pretrained \texttt{Depth-Anything-V2} (\textit{Base} and \textit{Small})~\cite{yang2024depthanythingv2}, TorchVision \texttt{Mask R-CNN}~\cite{he2017maskrcnn}, and \texttt{SlimSAM}~\cite{chen2024slimsam} strictly as frozen perception backbones alongside standard open-source libraries (PyTorch, Transformers, OpenCV, NumPy, FastAPI, Matplotlib, \texttt{scikit-image}~\cite{vanderwalt2014scikit}). AI coding assistants aided boilerplate scaffolding, unit-test drafting, and formatting; all optical formulations, RGB-guided refinement, depth-gated subject matting, unified occlusion-aware bokeh compositing, half-resolution gather rendering, and CPU experiments were designed, executed, and verified by the author.
+\textbf{Pretrained Models and AI Disclosure.} This project uses pretrained \texttt{Depth-Anything-V2} (\textit{Base} and \textit{Small})~\cite{yang2024depthanythingv2}, TorchVision \texttt{Mask R-CNN}~\cite{he2017maskrcnn}, and \texttt{SlimSAM}~\cite{chen2024slimsam} strictly as frozen perception backbones alongside standard open-source libraries (PyTorch, Transformers, OpenCV, NumPy, FastAPI, Matplotlib, \texttt{scikit-image}~\cite{vanderwalt2014scikit}). AI coding assistants (including Anthropic's Claude Code) were used throughout development for code generation, unit tests, documentation, and a final review that fixed defects and revised the no-reference metrics (Sec.~IV-B); the author directed the system design, reviewed and verified all generated code, ran every experiment on local CPU hardware, and is responsible for all reported results.
 
 \textbf{Conclusion.} Combining fast RGB-guided depth refinement, Hybrid Mask R-CNN + SlimSAM Subject Focus Lock with depth-gated hole punching, unified occlusion-aware layered compositing, and half-resolution gather rendering achieves \textbf{43.08~dB / 0.9894 SSIM} (+8.27~dB over naive depth blur) and \textbf{97--100\%} angled-subject sharpness at interactive CPU speeds. Future work includes learned disocclusion inpainting and WebGPU acceleration.
 

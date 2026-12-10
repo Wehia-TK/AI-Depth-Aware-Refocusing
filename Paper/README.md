@@ -31,5 +31,5 @@ pdflatex main.tex
 pdflatex main.tex
 ```
 
-## Author Placeholder Reminder
-Before final course submission, replace `[Student ID]` and `[University / Faculty Name]` in `Paper/main.tex` and `Paper/ieee_paper.html` and re-run `Paper/build_pdf.py`.
+## Author Details
+Author: Yehia Tarek Khedr (Student ID 22001797). If the author block in `Paper/main.tex` / `Paper/ieee_paper.html` changes, re-run `Paper/build_pdf.py` to regenerate `Paper.pdf`.

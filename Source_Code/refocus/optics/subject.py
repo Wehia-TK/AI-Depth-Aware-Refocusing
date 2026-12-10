@@ -23,6 +23,7 @@ Pipeline:
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -30,7 +31,6 @@ from typing import Protocol, runtime_checkable
 
 import cv2
 import numpy as np
-from numpy.typing import NDArray
 
 from refocus.config import DEFAULT_DEVICE
 from refocus.interfaces import CoCEngine
@@ -38,6 +38,8 @@ from refocus.io_utils import validate_depth_map, validate_rgb_image
 from refocus.optics.coc import sample_focus_depth
 from refocus.optics.refinement import GuidedDepthRefiner
 from refocus.types import FloatImage, FloatMap, FocusParams
+
+_LOG = logging.getLogger(__name__)
 
 # Small held or worn accessories that should stay sharp together with a clicked person
 _HELD_ACCESSORY_LABELS: frozenset[str] = frozenset(
@@ -355,6 +357,37 @@ def select_subject_at_point(
     return np.ascontiguousarray(combined_mask, dtype=np.float32), chosen.label
 
 
+def snap_click_to_subject(
+    subject_mask: FloatMap,
+    x: int,
+    y: int,
+    *,
+    confident: float = 0.5,
+    radius: int = 16,
+) -> tuple[int, int]:
+    """Move a click that landed on a subject's soft mask edge onto its nearest confident pixel.
+
+    Subject selection deliberately accepts near-miss clicks (a few pixels off a thin
+    handlebar or mirror). Such a click usually sits on *background* at the mask's soft
+    boundary, so using it verbatim as the SAM point prompt and depth anchor would anchor
+    the lock to the background and carve the chosen subject out of its own matte.
+    Clicks already on a confident subject pixel are returned unchanged.
+    """
+    mask = np.asarray(subject_mask, dtype=np.float32)
+    h, w = mask.shape
+    cx = int(np.clip(int(x), 0, w - 1))
+    cy = int(np.clip(int(y), 0, h - 1))
+    if mask[cy, cx] >= confident:
+        return cx, cy
+    y0, y1 = max(0, cy - radius), min(h, cy + radius + 1)
+    x0, x1 = max(0, cx - radius), min(w, cx + radius + 1)
+    ys, xs = np.nonzero(mask[y0:y1, x0:x1] >= confident)
+    if ys.size == 0:
+        return cx, cy
+    k = int(np.argmin((ys + y0 - cy) ** 2 + (xs + x0 - cx) ** 2))
+    return int(xs[k] + x0), int(ys[k] + y0)
+
+
 def refine_subject_matte(
     image_rgb: FloatImage,
     raw_mask: FloatMap,
@@ -389,6 +422,14 @@ def refine_subject_matte(
         if np.any(core):
             d_core = d[core]
             d_med = float(np.median(d_core))
+            if anchor_depth is not None:
+                # The anchor is only trustworthy if a real share of the subject actually sits
+                # at that depth. A click on a thin part (handlebar, mirror) that monocular depth
+                # assigns background disparity would otherwise trigger the occluder branch
+                # below and carve the whole chosen subject out of its own matte.
+                support = float(np.mean(np.abs(d_core - np.float32(anchor_depth)) <= 0.08))
+                if support < 0.15:
+                    anchor_depth = None
             if anchor_depth is not None and (d_med - anchor_depth) > 0.08:
                 # A closer foreground occluder (e.g., staircase wall) is inflating d_med above the
                 # clicked background subject — anchor strictly to anchor_depth to punch out occluder.
@@ -554,8 +595,8 @@ class SlimSAMRefiner:
             return refine_subject_matte(img, raw_m, depth_map=depth_map, radius=6, eps=1e-4)
 
         box = [float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())]
-        cx = int(np.clip(int(x), 0, w - 1))
-        cy = int(np.clip(int(y), 0, h - 1))
+        # Prompt SAM and anchor depth on the subject itself, even for near-miss edge clicks
+        cx, cy = snap_click_to_subject(raw_m, x, y)
 
         pil_img, emb, orig_sizes, reshaped_sizes = self._get_embeddings(img, cache_key=cache_key)
         assert self._processor is not None and self._model is not None
@@ -609,8 +650,19 @@ class SlimSAMRefiner:
                 stray_bg = (raw_m < 0.35) & ((d < d_low - 0.16) | (d > d_high + 0.16))
                 sam_prob = np.where(stray_bg, np.float32(0.0), sam_prob).astype(np.float32)
 
-        # Fuse crisp SlimSAM silhouette with Mask R-CNN whole-object prior, then RGB-guided finish
-        clicked_d = sample_focus_depth(depth_map, cx, cy, patch_radius=3) if depth_map is not None else None
+        # Fuse crisp SlimSAM silhouette with Mask R-CNN whole-object prior, then RGB-guided finish.
+        # Anchor on confident subject pixels near the (snapped) click so soft-edge background
+        # pixels inside the 7x7 sampling patch cannot drag the anchor off the subject.
+        clicked_d: float | None = None
+        if depth_map is not None:
+            d_anchor = validate_depth_map(depth_map, expected_hw=(h, w))
+            y0, y1 = max(0, cy - 3), min(h, cy + 4)
+            x0, x1 = max(0, cx - 3), min(w, cx + 4)
+            near_core = raw_m[y0:y1, x0:x1] >= 0.5
+            patch = d_anchor[y0:y1, x0:x1]
+            clicked_d = float(np.median(patch[near_core])) if np.any(near_core) else float(
+                np.median(patch)
+            )
         fused = np.clip(0.75 * sam_prob + 0.35 * raw_m, 0.0, 1.0).astype(np.float32)
         return refine_subject_matte(
             img,
@@ -761,8 +813,10 @@ class HybridSubjectSegmenter:
                         cache_key=cache_key,
                     )
                     return alpha, label
-                except Exception:
-                    pass
+                except Exception:  # noqa: BLE001 - degrade gracefully to Mask R-CNN matte
+                    _LOG.warning(
+                        "SlimSAM box refinement failed; using Mask R-CNN matte", exc_info=True
+                    )
             alpha = refine_subject_matte(
                 image_rgb,
                 raw_mask,
@@ -781,7 +835,8 @@ class HybridSubjectSegmenter:
                     depth_map=depth_map,
                     cache_key=cache_key,
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - subject lock is optional; fall back to depth focus
+                _LOG.warning("SlimSAM open-vocabulary segmentation failed", exc_info=True)
                 return None
 
         return None

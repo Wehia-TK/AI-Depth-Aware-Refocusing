@@ -20,6 +20,7 @@ from refocus.optics.subject import (
     apply_subject_focus_lock,
     refine_subject_matte,
     select_subject_at_point,
+    snap_click_to_subject,
 )
 
 __all__ = [
@@ -36,6 +37,7 @@ __all__ = [
     "SubjectSegmentationResult",
     "SubjectSegmenter",
     "select_subject_at_point",
+    "snap_click_to_subject",
     "refine_subject_matte",
     "apply_subject_focus_lock",
 ]

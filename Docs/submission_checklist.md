@@ -16,7 +16,7 @@
 - [x] **Interactive Studio (`TKT-08`, v2.0):** `ApertureLab` FastAPI + HTML5 Canvas studio (`Source_Code/run_app.py`) with click-to-focus, AI Subject Lock toggle, live `v2-base`/`v2-small` Depth Model switcher (`POST /api/model`), split comparator, 2×2 grid, 3× boundary loupe, `Maps → Subject Mask` overlay, and PNG export.
 - [x] **Datasets (`TKT-05`):** 3 deterministic synthetic GT scenes (`Assets/synthetic/`) + 5 real photographs (`Assets/real/`) with SHA-256 verification (`Assets/MANIFEST.md`, `Assets/dataset_index.json`).
 - [x] **Evaluation & Results (`TKT-07`, `TKT-09`, v2.0):** 7 tables (`Results/tables/`), 9 publication-ready 300-DPI figures (`Results/figures/`), and `Results/experiment_manifest.json` authentically generated on CPU (`120.6 s`).
-- [x] **Automated Offline Test Suite:** `.\.venv\Scripts\python.exe -m pytest Source_Code/tests -q` → **147 passed, 1 skipped** (live HF test skipped offline).
+- [x] **Automated Offline Test Suite:** `.\.venv\Scripts\python.exe -m pytest Source_Code/tests -q` → **168 passed, 1 skipped** (live HF test skipped offline).
 
 ### Section 06 — Scientific Report (`Paper.pdf`) & Practical `README.md`
 - [x] **IEEE 4-Page Report (`TKT-11`, v2.0):** `Paper/Paper.pdf` compiled cleanly from `Paper/ieee_paper.html` (100% synced with `Paper/main.tex` & 12 verified entries in `Paper/references.bib`), **strictly 4 pages**, visually verified page-by-page with 6 figures, 3 tables, zero overflow, and every number matching `Results/tables/` verbatim.
@@ -41,7 +41,7 @@
 ## 2. Final `v2.0.0` Verification Commands
 
 ```powershell
-# 1. Full offline unit & integration test suite (147 passed, 1 skipped)
+# 1. Full offline unit & integration test suite (168 passed, 1 skipped)
 .\.venv\Scripts\python.exe -m pytest Source_Code/tests -q
 
 # 2. Offline SHA-256 asset integrity check
@@ -49,10 +49,10 @@
 
 # 3. Section 08 submission compliance dry-run
 .\.venv\Scripts\python.exe Source_Code/tools/package_submission.py `
-    --student-id <YOUR_STUDENT_ID> --project-title AI_Depth_Refocusing --dry-run
+    --student-id 22001797 --project-title AI_Depth_Refocusing --dry-run
 
-# 4. Final zip assembly (after updating [Student ID] & [University / Faculty Name] in Paper/)
+# 4. Final zip assembly
 .\.venv\Scripts\python.exe Paper/build_pdf.py
 .\.venv\Scripts\python.exe Source_Code/tools/package_submission.py `
-    --student-id <YOUR_STUDENT_ID> --project-title AI_Depth_Refocusing --output-dir dist
+    --student-id 22001797 --project-title AI_Depth_Refocusing --output-dir dist
 ```
