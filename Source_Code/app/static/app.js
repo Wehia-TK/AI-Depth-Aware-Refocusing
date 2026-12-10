@@ -68,6 +68,12 @@
     refocusAbort: null,
     compareAbort: null,
     uniformAbort: null,
+    // Monotonic request tokens: a response is applied only if it is still the latest one,
+    // so a slow, superseded render can never overwrite a newer image.
+    refocusSeq: 0,
+    compareSeq: 0,
+    uniformSeq: 0,
+    busyCount: 0,
   };
 
   // DOM References
@@ -121,14 +127,21 @@
 
   const ctx = el.canvas.getContext("2d");
 
+  // Reference-counted busy indicator: overlapping requests (e.g. an aborted render and its
+  // replacement) each call setBusy(true)/setBusy(false), and the badge clears only when the
+  // last one finishes instead of when the first (superseded) one does.
   function setBusy(isBusy, label = "Rendering...") {
     if (isBusy) {
+      state.busyCount += 1;
       el.busyText.textContent = label;
       el.busyBadge.classList.remove("hidden");
       el.telStatus.textContent = label;
     } else {
-      el.busyBadge.classList.add("hidden");
-      el.telStatus.textContent = "Ready";
+      state.busyCount = Math.max(0, state.busyCount - 1);
+      if (state.busyCount === 0) {
+        el.busyBadge.classList.add("hidden");
+        el.telStatus.textContent = "Ready";
+      }
     }
   }
 
@@ -633,6 +646,7 @@
     if (!state.sessionId) return;
     if (state.refocusAbort) state.refocusAbort.abort();
     state.refocusAbort = new AbortController();
+    const seq = ++state.refocusSeq;
 
     setBusy(true, useClickCoords && state.subjectLock ? "Locking subject & refocusing..." : "Refocusing...");
     try {
@@ -647,6 +661,7 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (seq !== state.refocusSeq) return;
 
       state.focusDepth = Number(data.resolved_focus_depth);
       state.lockedSubject = data.subject_locked ? data.locked_subject : null;
@@ -658,6 +673,7 @@
         data.subject_mask_b64 ? loadImageFromSrc(data.subject_mask_b64) : Promise.resolve(null),
       ];
       const [refocusedImg, cocImg, subjectMaskImg] = await Promise.all(loaders);
+      if (seq !== state.refocusSeq) return;
       state.images.refocused = refocusedImg;
       state.images.coc = cocImg;
       state.images.subjectMask = subjectMaskImg;
@@ -671,7 +687,7 @@
         requestUniformReference();
       }
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (err.name !== "AbortError" && seq === state.refocusSeq) {
         el.telStatus.textContent = "Render error";
       }
     } finally {
@@ -683,6 +699,7 @@
     if (!state.sessionId) return;
     if (state.uniformAbort) state.uniformAbort.abort();
     state.uniformAbort = new AbortController();
+    const seq = ++state.uniformSeq;
     try {
       const body = buildCommonPayload(false);
       body.method = "uniform";
@@ -694,7 +711,9 @@
       });
       if (!res.ok) return;
       const data = await res.json();
-      state.images.uniform = await loadImageFromSrc(data.image_b64);
+      const uniformImg = await loadImageFromSrc(data.image_b64);
+      if (seq !== state.uniformSeq) return;
+      state.images.uniform = uniformImg;
       renderCanvas();
     } catch (err) {
       // Ignore abort errors
@@ -705,6 +724,7 @@
     if (!state.sessionId) return;
     if (state.compareAbort) state.compareAbort.abort();
     state.compareAbort = new AbortController();
+    const seq = ++state.compareSeq;
 
     setBusy(true, "Rendering 4 methods...");
     try {
@@ -719,6 +739,7 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (seq !== state.compareSeq) return;
 
       state.compareCache = data;
       el.telRenderMs.textContent = `${data.total_render_ms} ms (4×)`;
@@ -732,7 +753,7 @@
         if (msEl) msEl.textContent = `${entry.render_ms} ms`;
       }
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (err.name !== "AbortError" && seq === state.compareSeq) {
         el.telStatus.textContent = "Comparison error";
       }
     } finally {

@@ -31,7 +31,12 @@ if str(_SOURCE_DIR) not in sys.path:
     sys.path.insert(0, str(_SOURCE_DIR))
 
 from refocus.config import ASSETS_DIR, REPO_ROOT
-from refocus.io_utils import depth_to_colormap, save_image_rgb, validate_depth_map, validate_rgb_image
+from refocus.io_utils import (
+    depth_to_colormap,
+    save_image_rgb,
+    validate_depth_map,
+    validate_rgb_image,
+)
 
 DEFAULT_WIDTH: int = 640
 DEFAULT_HEIGHT: int = 480

@@ -8,20 +8,22 @@ HTML5 Canvas studio frontend.
 from __future__ import annotations
 
 import base64
-from collections import OrderedDict
-from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
+import threading
 import time
-from typing import Any
 import uuid
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import cv2
+import numpy as np
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
 from refocus.config import (
@@ -49,6 +51,8 @@ from refocus.types import (
 STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
 IMAGE_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp"})
 MAX_SESSIONS: int = 16
+MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024
+MAX_UPLOAD_PIXELS: int = 80_000_000
 
 
 @dataclass
@@ -163,6 +167,14 @@ def decode_uploaded_image(raw_bytes: bytes, max_side: int) -> FloatImage:
     bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if bgr is None:
         raise HTTPException(status_code=400, detail="Invalid or unsupported image format.")
+    if bgr.shape[0] * bgr.shape[1] > MAX_UPLOAD_PIXELS:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Image too large ({bgr.shape[1]}x{bgr.shape[0]}); "
+                f"max {MAX_UPLOAD_PIXELS} pixels."
+            ),
+        )
     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     h, w = rgb.shape[:2]
     if max_side > 0 and max(h, w) > max_side:
@@ -279,6 +291,7 @@ def create_app(
     pipeline: RefocusPipelineProtocol | None = None,
     assets_dir: Path = ASSETS_DIR,
     max_image_side: int = DEFAULT_MAX_IMAGE_SIDE,
+    max_upload_bytes: int = MAX_UPLOAD_BYTES,
 ) -> FastAPI:
     """Create and configure the Interactive Refocusing Studio FastAPI application.
 
@@ -287,6 +300,7 @@ def create_app(
             When None, lazily instantiates ``RefocusPipeline(device="cpu")``.
         assets_dir: Directory containing ``real/`` and ``synthetic/`` sample assets.
         max_image_side: Maximum width/height in pixels for uploaded or sample images.
+        max_upload_bytes: Uploads larger than this are rejected with HTTP 413.
     """
     active_pipeline: RefocusPipelineProtocol = (
         pipeline if pipeline is not None else _create_default_pipeline()
@@ -294,10 +308,12 @@ def create_app(
     resolved_assets_dir = Path(assets_dir)
     sessions: OrderedDict[str, SessionState] = OrderedDict()
     estimator_cache: dict[str, Any] = {}
+    # Sync endpoints run concurrently in Starlette's threadpool, but the pipeline, its depth
+    # caches, the session LRU, and model switching are shared mutable state. Serialize all
+    # pipeline work so overlapping slider renders and model switches can never interleave.
+    pipeline_lock = threading.RLock()
     if hasattr(active_pipeline, "model_key") and hasattr(active_pipeline, "depth_estimator"):
-        estimator_cache[str(getattr(active_pipeline, "model_key"))] = getattr(
-            active_pipeline, "depth_estimator"
-        )
+        estimator_cache[str(active_pipeline.model_key)] = active_pipeline.depth_estimator
 
     app = FastAPI(
         title="ApertureLab — Interactive Neural Refocusing Studio",
@@ -418,6 +434,10 @@ def create_app(
 
     @app.post("/api/model")
     def switch_model(req: SwitchModelRequest) -> dict[str, Any]:
+        with pipeline_lock:
+            return _switch_model_locked(req)
+
+    def _switch_model_locked(req: SwitchModelRequest) -> dict[str, Any]:
         if req.model_key not in SUPPORTED_DEPTH_MODELS:
             raise HTTPException(
                 status_code=400,
@@ -431,10 +451,10 @@ def create_app(
                 estimator_cache[req.model_key] = DepthAnythingV2Estimator(
                     model_key=req.model_key, device=dev
                 )
-            setattr(active_pipeline, "depth_estimator", estimator_cache[req.model_key])
-            setattr(active_pipeline, "model_key", req.model_key)
+            active_pipeline.depth_estimator = estimator_cache[req.model_key]
+            active_pipeline.model_key = req.model_key
         else:
-            setattr(active_pipeline, "model_key", req.model_key)
+            active_pipeline.model_key = req.model_key
 
         device, model_name = _extract_pipeline_info(active_pipeline)
         resp: dict[str, Any] = {
@@ -485,15 +505,26 @@ def create_app(
 
     @app.post("/api/session/upload")
     async def create_session_upload(file: UploadFile = File(...)) -> dict[str, Any]:
-        raw_bytes = await file.read()
-        image_rgb = decode_uploaded_image(raw_bytes, max_side=max_image_side)
+        raw_bytes = await file.read(max_upload_bytes + 1)
+        if len(raw_bytes) > max_upload_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Upload exceeds {max_upload_bytes // (1024 * 1024)} MB limit.",
+            )
         digest = hashlib.sha1(raw_bytes).hexdigest()[:16]
         source_name = file.filename or f"upload_{digest[:8]}.png"
-        return _store_session(
-            image_rgb=image_rgb,
-            source_name=source_name,
-            cache_key=f"upload_{digest}",
-        )
+
+        def _decode_and_store() -> dict[str, Any]:
+            image_rgb = decode_uploaded_image(raw_bytes, max_side=max_image_side)
+            with pipeline_lock:
+                return _store_session(
+                    image_rgb=image_rgb,
+                    source_name=source_name,
+                    cache_key=f"upload_{digest}_{max_image_side}",
+                )
+
+        # Decoding and depth inference take seconds on CPU: keep them off the event loop.
+        return await run_in_threadpool(_decode_and_store)
 
     @app.post("/api/session/sample")
     def create_session_sample(req: SampleSessionRequest) -> dict[str, Any]:
@@ -502,12 +533,13 @@ def create_app(
         if entry is None:
             raise HTTPException(status_code=404, detail=f"Sample '{req.sample_id}' not found.")
         image_rgb = load_image_rgb(entry.path, max_side=max_image_side)
-        return _store_session(
-            image_rgb=image_rgb,
-            source_name=entry.name,
-            cache_key=f"sample_{entry.sample_id}_{max_image_side}",
-            focus_presets=entry.focus_presets,
-        )
+        with pipeline_lock:
+            return _store_session(
+                image_rgb=image_rgb,
+                source_name=entry.name,
+                cache_key=f"sample_{entry.sample_id}_{max_image_side}",
+                focus_presets=entry.focus_presets,
+            )
 
     def _ensure_session_segmentation(session: SessionState, params: FocusParams) -> Any:
         if not params.subject_lock or params.focus_point is None:
@@ -525,6 +557,10 @@ def create_app(
 
     @app.post("/api/refocus")
     def refocus_endpoint(req: RefocusRequest) -> dict[str, Any]:
+        with pipeline_lock:
+            return _refocus_locked(req)
+
+    def _refocus_locked(req: RefocusRequest) -> dict[str, Any]:
         session = _get_session(req.session_id)
         params = _build_focus_params(req, session, method=req.method)
         seg_result = _ensure_session_segmentation(session, params)
@@ -570,6 +606,10 @@ def create_app(
 
     @app.post("/api/compare")
     def compare_endpoint(req: CompareRequest) -> dict[str, Any]:
+        with pipeline_lock:
+            return _compare_locked(req)
+
+    def _compare_locked(req: CompareRequest) -> dict[str, Any]:
         session = _get_session(req.session_id)
         params = _build_focus_params(req, session, method=req.methods[0])
         seg_result = _ensure_session_segmentation(session, params)

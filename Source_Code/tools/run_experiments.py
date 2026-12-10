@@ -17,9 +17,10 @@ import json
 import os
 import platform
 import shutil
+import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +104,22 @@ def _read_git_head_sha(repo_root: Path) -> str:
         return head_text
     except OSError:
         return "unknown"
+
+
+def _read_git_dirty(repo_root: Path) -> bool | None:
+    """Return True if tracked files differ from HEAD (results came from uncommitted code)."""
+    try:
+        out = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return bool(out.strip())
 
 
 def _save_summary_by_method_csv(summary_rows: list[dict[str, Any]], path: Path) -> Path:
@@ -637,7 +654,7 @@ def _run_subject_lock_experiment(
 
 def main() -> None:
     t_start = time.perf_counter()
-    started_at = datetime.now(timezone.utc).isoformat()
+    started_at = datetime.now(UTC).isoformat()
     np.random.seed(42)
     torch.manual_seed(42)
 
@@ -919,9 +936,10 @@ def main() -> None:
         "schema_version": "2.0",
         "ticket": "TKT-09",
         "started_at_utc": started_at,
-        "completed_at_utc": datetime.now(timezone.utc).isoformat(),
+        "completed_at_utc": datetime.now(UTC).isoformat(),
         "total_elapsed_seconds": round(elapsed_s, 3),
         "git_commit": _read_git_head_sha(_REPO_ROOT),
+        "git_dirty": _read_git_dirty(_REPO_ROOT),
         "environment": {
             "python_version": platform.python_version(),
             "platform": platform.platform(),

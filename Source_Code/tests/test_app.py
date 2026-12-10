@@ -8,9 +8,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import cv2
-from fastapi.testclient import TestClient
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
 from app.server import create_app
 from refocus.config import RENDERER_METHODS

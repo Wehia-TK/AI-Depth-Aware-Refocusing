@@ -22,11 +22,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
-from pathlib import Path
 import re
 import sys
 import zipfile
+from dataclasses import dataclass
+from pathlib import Path
 
 EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
     {
