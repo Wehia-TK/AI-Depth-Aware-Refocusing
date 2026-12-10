@@ -72,6 +72,12 @@ REQUIRED_TOP_LEVEL: tuple[str, ...] = (
 MIN_PAPER_PAGES = 3
 MAX_PAPER_PAGES = 4
 
+# Upload-size budget: Results/ figures above this size are stored in the archive as
+# quality-92 JPEG copies (full-resolution PNGs stay in the repository).
+LARGE_FIGURE_BYTES = 1_000_000
+FIGURE_JPEG_QUALITY = 92
+DEFAULT_MAX_ARCHIVE_MB = 20.0
+
 
 @dataclass(frozen=True)
 class CheckResult:
@@ -404,9 +410,44 @@ def archive_readme_text(readme_text: str) -> str:
     return readme_text.replace("](Paper/Paper.pdf)", "](Paper.pdf)")
 
 
+def is_large_figure(src_path: Path, arcname: str) -> bool:
+    """Return True for Results/ PNG figures that are re-encoded as JPEG in the archive."""
+    return (
+        arcname.startswith("Results/figures/")
+        and arcname.lower().endswith(".png")
+        and src_path.stat().st_size > LARGE_FIGURE_BYTES
+    )
+
+
+def png_to_jpeg_bytes(src_path: Path, quality: int = FIGURE_JPEG_QUALITY) -> bytes:
+    """Encode a PNG as JPEG bytes, compositing any alpha channel onto white."""
+    import cv2  # local import: the packager only needs OpenCV for large figures
+    import numpy as np
+
+    img = cv2.imdecode(np.fromfile(str(src_path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise ValueError(f"Could not decode {src_path}")
+    if img.ndim == 3 and img.shape[2] == 4:
+        alpha = img[..., 3:4].astype(np.float32) / 255.0
+        rgb = img[..., :3].astype(np.float32)
+        img = (rgb * alpha + 255.0 * (1.0 - alpha)).round().astype(np.uint8)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise ValueError(f"Could not encode {src_path} as JPEG")
+    return buf.tobytes()
+
+
+def rewrite_figure_links(text: str, converted: list[str]) -> str:
+    """Point links at the JPEG copies of figures that were re-encoded for the archive."""
+    for name in converted:
+        text = text.replace(f"{name}.png", f"{name}.jpg")
+    return text
+
+
 def write_zip_archive(zip_path: Path, entries: list[tuple[Path, str]]) -> None:
     """Write staged `(source_path, arcname)` pairs into a compressed ZIP archive."""
     zip_path.parent.mkdir(parents=True, exist_ok=True)
+    converted = [Path(arc).stem for src, arc in entries if is_large_figure(src, arc)]
     with zipfile.ZipFile(
         zip_path,
         mode="w",
@@ -415,10 +456,23 @@ def write_zip_archive(zip_path: Path, entries: list[tuple[Path, str]]) -> None:
     ) as zf:
         for src_path, arcname in entries:
             if arcname == "README.md":
+                text = archive_readme_text(src_path.read_text(encoding="utf-8"))
+                zf.writestr(arcname, rewrite_figure_links(text, converted).encode("utf-8"))
+            elif arcname == "Results/README.md":
                 text = src_path.read_text(encoding="utf-8")
-                zf.writestr(arcname, archive_readme_text(text).encode("utf-8"))
+                zf.writestr(arcname, rewrite_figure_links(text, converted).encode("utf-8"))
+            elif is_large_figure(src_path, arcname):
+                zf.writestr(arcname[: -len(".png")] + ".jpg", png_to_jpeg_bytes(src_path))
             else:
                 zf.write(src_path, arcname=arcname)
+
+
+def check_archive_size(zip_path: Path, max_mb: float) -> CheckResult:
+    """Fail when the archive reaches the upload-size limit (in decimal megabytes)."""
+    size_mb = zip_path.stat().st_size / 1e6
+    if size_mb < max_mb:
+        return CheckResult("Archive size limit", "PASS", f"{size_mb:.2f} MB < {max_mb:g} MB upload limit")
+    return CheckResult("Archive size limit", "FAIL", f"{size_mb:.2f} MB >= {max_mb:g} MB upload limit")
 
 
 def print_report(
@@ -485,6 +539,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repository root directory (default: auto-detected).",
     )
     parser.add_argument(
+        "--max-archive-mb",
+        type=float,
+        default=DEFAULT_MAX_ARCHIVE_MB,
+        help=f"Fail if the ZIP is not smaller than this many MB (default: {DEFAULT_MAX_ARCHIVE_MB:g}).",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Run all pre-flight compliance checks without writing the ZIP file.",
@@ -517,6 +577,7 @@ def main(argv: list[str] | None = None) -> int:
 
     write_zip_archive(zip_path, entries)
     checks.extend(verify_zip_archive(zip_path))
+    checks.append(check_archive_size(zip_path, args.max_archive_mb))
     ok = print_report(zip_path, entries, checks, dry_run=False)
     return 0 if ok else 1
 
