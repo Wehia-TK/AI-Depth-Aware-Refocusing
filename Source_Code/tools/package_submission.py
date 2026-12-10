@@ -471,8 +471,10 @@ def check_archive_size(zip_path: Path, max_mb: float) -> CheckResult:
     """Fail when the archive reaches the upload-size limit (in decimal megabytes)."""
     size_mb = zip_path.stat().st_size / 1e6
     if size_mb < max_mb:
-        return CheckResult("Archive size limit", "PASS", f"{size_mb:.2f} MB < {max_mb:g} MB upload limit")
-    return CheckResult("Archive size limit", "FAIL", f"{size_mb:.2f} MB >= {max_mb:g} MB upload limit")
+        detail = f"{size_mb:.2f} MB < {max_mb:g} MB upload limit"
+        return CheckResult("Archive size limit", "PASS", detail)
+    detail = f"{size_mb:.2f} MB >= {max_mb:g} MB upload limit"
+    return CheckResult("Archive size limit", "FAIL", detail)
 
 
 def print_report(
